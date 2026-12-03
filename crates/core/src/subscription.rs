@@ -33,7 +33,7 @@ fn parse_inner(text: &str, depth: u8) -> ImportResult {
         return out;
     }
     if wgconf::looks_like_wg_conf(text) {
-        match wgconf::parse(text, "WireGuard") {
+        match wgconf::parse(text, "") {
             Ok(r) => {
                 out.profiles.push(r.profile);
                 out.warnings.extend(r.warnings);

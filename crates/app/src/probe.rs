@@ -2,12 +2,15 @@
 //! as an outbound and measures an HTTP request through each. Works for UDP
 //! protocols too and never touches system networking.
 
+#[cfg(test)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use retunl_core::awg::{pick_core, CoreKind, CoreNeed, CorePref};
+#[cfg(test)]
 use retunl_core::singbox::build_probe;
+#[cfg(test)]
 use retunl_core::util::now_unix;
 use retunl_core::{Profile, Settings};
 use serde::Serialize;
@@ -24,6 +27,7 @@ pub struct Latency {
     pub at: i64,
 }
 
+#[cfg(test)]
 const PARALLEL: usize = 8;
 
 /// A sing-box started for a test; it is stopped when this is dropped.
@@ -150,6 +154,7 @@ pub async fn launch(
     }
 }
 
+#[cfg(test)]
 pub async fn measure(
     paths: &Paths,
     settings: &Settings,

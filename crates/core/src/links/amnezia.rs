@@ -103,7 +103,7 @@ fn from_json(v: &Value) -> LinkResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     use base64::Engine;
     use serde_json::json;
     use std::io::Write;
@@ -121,15 +121,30 @@ mod tests {
 
     #[test]
     fn imports_3x_ui_client_link_like_its_conf() {
-        let conf = CONF.replace("$PRIMARY_DNS", "1.1.1.1").replace("[Peer]", "# Test peer\r\n[Peer]");
-        let expected = crate::wgconf::parse(&conf, "").unwrap().profile;
+        let plain = CONF.replace("$PRIMARY_DNS", "8.8.8.8, 8.8.4.4");
+        let expected = crate::wgconf::parse(&plain, "").unwrap().profile;
+        let conf = plain.replace("[Peer]", "# Париж-Akazukin\r\n[Peer]");
         let link = format!("vpn://{}", URL_SAFE_NO_PAD.encode(conf.as_bytes()));
         assert!(admin_access(&link).is_none());
-        let result = crate::subscription::parse_text(&link);
-        assert!(result.errors.is_empty(), "{:?}", result.errors.first().map(|e| &e.1));
-        assert_eq!(result.profiles.len(), 1);
-        assert_eq!(result.profiles[0].outbound, expected.outbound);
-        assert_eq!(result.links, vec![Some(link)]);
+        for body in [&conf, &STANDARD.encode(&conf)] {
+            let result = crate::subscription::parse_text(body);
+            assert!(result.errors.is_empty());
+            assert_eq!(result.profiles.len(), 1);
+            assert_eq!(result.profiles[0].name, "Париж-Akazukin");
+            assert_eq!(result.profiles[0].outbound, expected.outbound);
+        }
+        let other_conf = conf.replace("Париж-Akazukin", "Берлин-Akazukin").replace("203.0.113.7", "192.0.2.2");
+        let other = format!("vpn://{}", URL_SAFE_NO_PAD.encode(other_conf));
+        let list = format!("{link}\r\n{other}\r\n");
+        for body in [&list, &STANDARD.encode(&list)] {
+            let result = crate::subscription::parse_text(body);
+            assert!(result.errors.is_empty());
+            let names: Vec<_> = result.profiles.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["Париж-Akazukin", "Берлин-Akazukin"]);
+            assert_eq!(result.profiles[0].outbound, expected.outbound);
+            assert_eq!(result.links, [Some(link.clone()), Some(other.clone())]);
+        }
+        assert_eq!(crate::subscription::parse_text(&plain).profiles[0].name, "AmneziaWG");
     }
 
     #[test]

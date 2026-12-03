@@ -13,6 +13,7 @@ mod files;
 #[cfg_attr(target_os = "android", path = "icons_android.rs")]
 mod icons;
 mod paths;
+mod icmp;
 mod probe;
 mod speed;
 mod state;

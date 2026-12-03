@@ -8,6 +8,7 @@ import {
   store, D, S, act, refresh, protoParts, addressOf, importText, importClipboard, importFile, copyText,
   reportImport, needsLx, downloadCore, paintCoreBar, isAndroid, isWindows, viaWireSock, isCisco, scanQr,
 } from './store.js';
+import { countryFlag, nameBesideFlag } from './country.js';
 import { exportDialog } from './transfer.js';
 import { speedTestThrough } from './overview.js';
 import { wiresockDialog } from './wiresock.js';
@@ -25,7 +26,7 @@ export const servers = {
     const d = D();
     const has = d.profiles.length > 0;
     root.append(pageHead('Серверы', [
-      has && h('button.btn', { onclick: (e) => testLatency(e.currentTarget, null) }, icon('speed'), 'Проверить задержку'),
+      has && h('button.btn', { onclick: (e) => testLatency(e.currentTarget, null) }, icon('speed'), 'Проверить ICMP-пинг'),
       d.subscriptions.length > 0 && h('button.btn', { onclick: (e) => updateAll(e.currentTarget) }, icon('refresh'), 'Обновить подписки'),
       has && h('button.btn', { onclick: exportDialog, title: 'Зашифровать выбранные подписки и серверы паролем, чтобы перенести на другой компьютер' }, icon('lock'), 'Экспорт'),
       h('button.btn.primary', { onclick: addDialog }, icon('plus'), 'Добавить'),
@@ -121,7 +122,7 @@ function subHead(sub) {
 function latencyEl(lat) {
   if (!lat) return h('span.lat.none', { title: 'Задержку ещё не проверяли' }, '—');
   if (lat.ms === null || lat.ms === undefined) return h('span.lat.bad', { title: lat.error || '' }, 'нет ответа');
-  return h('span.lat' + (lat.ms > 600 ? '.slow' : ''), { title: 'Время ответа через этот сервер' }, `${lat.ms} мс`);
+  return h('span.lat' + (lat.ms > 600 ? '.slow' : ''), { title: 'ICMP до адреса сервера' }, `${lat.ms} мс`);
 }
 
 function row(p) {
@@ -134,7 +135,7 @@ function row(p) {
       onchange: () => act(() => invoke('set_active', { id: p.id })),
     }),
     h('label.srv-main', { htmlFor: id },
-      h('span.srv-name', p.name),
+      h('span.srv-name', countryFlag(p.name), nameBesideFlag(p.name)),
       h('span.srv-meta', h('span.srv-proto', base), extra && h('span', extra), h('span.srv-addr', addressOf(p)),
         viaWireSock(p) ? h('span.tag', { title: 'Этот сервер подключает WireSock VPN Client' }, 'WireSock') : null,
         isWindows() && p.xray && p.outbound.type === 'vless' ? h('span.tag', 'Xray-core') : null,
@@ -142,13 +143,13 @@ function row(p) {
         needsLx(p) ? h('span.tag.warn', { title: 'Официальный sing-box не умеет этот сервер' }, 'нужно ядро sing-box-lx') : null)),
     latencyEl(store.view.latency[p.id]),
     h('button.icon-btn.srv-test', {
-      'aria-label': 'Проверить задержку «' + p.name + '»', title: 'Проверить задержку',
+      'aria-label': 'Проверить ICMP-пинг «' + p.name + '»', title: 'Проверить ICMP-пинг',
       onclick: (e) => testLatency(e.currentTarget, [p.id]),
     }, icon('speed')),
     h('button.icon-btn', {
       'aria-label': 'Действия с сервером «' + p.name + '»', title: 'Ещё',
       onclick: (e) => { const more = e.currentTarget; popMenu(more, [
-        { label: 'Проверить задержку', icon: 'speed', run: () => testLatency(more, [p.id]) },
+        { label: 'Проверить ICMP-пинг', icon: 'speed', run: () => testLatency(more, [p.id]) },
         { label: 'Проверить скорость', icon: 'down', run: () => speedTestThrough(p.id) },
         { label: 'Переименовать', icon: 'edit', run: () => renameProfile(p) },
         isWindows() && p.outbound.type === 'vless' && { label: 'Ядро VLESS…', icon: 'plug', run: () => vlessCoreDialog(p) },
@@ -198,7 +199,7 @@ function vlessCoreDialog(p) {
     const install = select.value === 'xray' && !core.xray_installed;
     note.textContent = install
       ? `ReTunl скачает Xray-core ${core.xray_version} с GitHub и проверит SHA-256 архива.`
-      : 'Выбранное ядро используется для подключения, проверки задержки и скорости.';
+      : 'Выбранное ядро используется для подключения и проверки скорости.';
     save.textContent = install ? 'Скачать и применить' : 'Применить';
   }
   select.onchange = paint;

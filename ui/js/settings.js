@@ -219,7 +219,7 @@ export const settingsPage = {
         '«Авто» берёт sing-box-lx, только когда без него не обойтись или в серверах AmneziaWG есть параметры, которые официальное ядро пропустит.',
         corePref),
       setRow('Списки сайтов и адресов', 'Обновляются сами раз в три дня. Кнопка скачивает их заново прямо сейчас.', rsBtn),
-      setRow('Адрес для проверки задержки', 'Запрос к нему через сервер показывает время ответа.', text('set-test', set.test_url, (x) => x && patch({ test_url: x }), { spellcheck: false, class: 'mono' }), 'set-test'),
+      setRow('Контрольный URL подключения', 'Запрос к нему через сервер показывает время ответа.', text('set-test', set.test_url, (x) => x && patch({ test_url: x }), { spellcheck: false, class: 'mono' }), 'set-test'),
       setRow('Подробность журнала', null, level, 'set-log'),
     ].filter(Boolean)));
 

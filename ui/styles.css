@@ -1160,3 +1160,6 @@ html.scanning .app, html.scanning .toasts { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.country-flag { width: 1.25em; height: .94em; vertical-align: -.08em; object-fit: contain; }
+.srv-name .country-flag { margin-inline-end: .45em; }

@@ -148,6 +148,8 @@ function banners(st) {
   return out;
 }
 
+import { countryFlag } from './country.js';
+
 function controls() {
   const d = D();
   const set = S();
@@ -162,7 +164,7 @@ function controls() {
     const { base, extra } = protoParts(ap);
     const lat = store.view.latency[ap.id];
     meta = h('p.field-note.server-meta',
-      h('span', base), extra && h('span', extra), h('span.mono-ish', addressOf(ap)),
+      countryFlag(ap.name), h('span', base), extra && h('span', extra), h('span.mono-ish', addressOf(ap)),
       lat && lat.ms != null ? h('span', `${lat.ms} мс`) : null);
   }
   let modeNote = `Через прокси ${osName()}. Его учитывают браузеры и многие программы, но не игры.`;
@@ -287,7 +289,7 @@ function readouts(st) {
 
 // ---------- speed test ----------
 
-const STEP_TEXT = { pick: 'Ищу тестовый сервер…', ping: 'Измеряю пинг…', download: 'Скачиваю…' };
+const STEP_TEXT = { pick: 'Ищу тестовый сервер…', ping: 'Измеряю задержку HTTP…', download: 'Скачиваю…' };
 const mbpsFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
 function fmtMbps(v) {
@@ -354,7 +356,7 @@ function speedColumn(stage) {
     let message = '';
     if (live) message = STEP_TEXT[run.step] || 'Готовлюсь…';
     else if (part?.error) message = part.error;
-    else if (part?.ping_ms != null) message = 'HTTP-пинг ' + part.ping_ms + ' мс';
+    else if (part?.ping_ms != null) message = 'Задержка HTTP: ' + part.ping_ms + ' мс';
     else if (!part) {
       if (!vpn) message = 'Напрямую, мимо туннеля';
       else if (!name) message = 'Сервер не выбран';
@@ -408,7 +410,7 @@ function paintSpeed() {
   vpn.paint(run ? null : r?.vpn, run, run ? run.profile : r?.vpn ? r.profile : next);
   setText(foot, run ? 'Загрузка длится до 8 секунд и расходует до 200 МиБ за попытку.' :
     r ? [speedVerdict(r), 'Проверено ' + fmtAgo(r.at) + '.'].filter(Boolean).join(' ') :
-    'Сравнит скорость загрузки и пинг без VPN и через сервер.');
+    'Сравнит скорость загрузки и задержку HTTP без VPN и через сервер.');
 }
 
 const REGIONS = [['any', 'По всему миру'], ['ru', 'Россия'], ['eu', 'Европа'], ['us', 'США']];

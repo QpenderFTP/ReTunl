@@ -157,10 +157,19 @@ pub fn merge_subscription(data: &mut AppData, sub_id: &str, items: Vec<ParsedLin
     let mut fresh = Vec::new();
     let (mut added, mut kept) = (0, 0);
     for item in items {
-        let found = old
-            .iter()
-            .find(|p| !used.contains(&p.id) && p.name == item.name)
-            .or_else(|| old.iter().find(|p| !used.contains(&p.id) && key(&p.outbound) == key(&item.outbound)));
+        let remaining = || old.iter().filter(|p| !used.contains(&p.id));
+        let named = remaining().find(|p| p.name == item.name);
+        // Legacy imports could all be named "AmneziaWG", even for different
+        // clients of the same endpoint. An unchanged tunnel identifies the node.
+        let matched = if item.outbound["type"] == "wireguard" && named.is_none_or(|p| p.outbound != item.outbound) {
+            remaining().find(|p| p.outbound == item.outbound).or(named)
+        } else {
+            named
+        };
+        let found = matched.or_else(|| {
+            let endpoint = key(&item.outbound);
+            remaining().find(|p| key(&p.outbound) == endpoint)
+        });
         let (id, created, wiresock) = match found {
             Some(p) => {
                 used.insert(p.id.clone());
@@ -218,6 +227,31 @@ pub fn forget_profiles(data: &mut AppData, removed: &[String], fallback: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshing_awg_headings_keeps_the_selected_peer_and_its_rules() {
+        let node = |addr: &str, heading: &str| {
+            let conf = format!("[Interface]\nPrivateKey = test\nAddress = {addr}/32\nJc = 6\n{heading}\n[Peer]\nPublicKey = test\nEndpoint = 192.0.2.1:51820");
+            retunl_core::subscription::parse_text(&conf).profiles.pop().unwrap()
+        };
+        let mut data = AppData::default();
+        let old = vec![node("10.8.1.2", ""), node("10.8.1.3", "")];
+        merge_subscription(&mut data, "sub", old);
+        assert!(data.profiles.iter().all(|p| p.name == "AmneziaWG"));
+        let paris = data.profiles[0].id.clone();
+        let other = data.profiles[1].id.clone();
+        data.settings.active_profile = Some(paris.clone());
+        data.rules.push(retunl_core::Rule { route: Route::Profile { id: paris.clone() }, ..Default::default() });
+
+        // Same endpoint, different clients. The provider has reordered them;
+        // one still has the old generic name.
+        let refreshed = vec![node("10.8.1.3", ""), node("10.8.1.2", "# Париж-Akazukin")];
+        assert_eq!(merge_subscription(&mut data, "sub", refreshed), (0, 2, 0));
+        assert_eq!(data.profiles[0].id, other);
+        assert_eq!(data.profiles[1].id, paris);
+        assert_eq!(data.active_profile().unwrap().name, "Париж-Akazukin");
+        assert_eq!(data.rules[0].route, Route::Profile { id: paris });
+    }
 
     #[test]
     fn subscription_refresh_keeps_only_explicit_vless_choices() {
