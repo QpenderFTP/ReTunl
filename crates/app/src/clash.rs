@@ -5,6 +5,7 @@ use std::time::Duration;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::Method;
 use serde::{de::DeserializeOwned, Deserialize};
+#[cfg(test)]
 use serde_json::Value;
 
 /// On the overview only the selected outbound is needed. Deserializing that
@@ -74,6 +75,7 @@ impl Clash {
     }
 
     /// Real request through an outbound; milliseconds or an error text.
+#[cfg(test)]
     pub async fn delay(&self, outbound: &str, url: &str, timeout_ms: u32) -> Result<u32, String> {
         let path = format!("/proxies/{}/delay", utf8_percent_encode(outbound, NON_ALPHANUMERIC));
         let r = self

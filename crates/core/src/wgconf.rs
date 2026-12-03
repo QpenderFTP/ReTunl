@@ -76,13 +76,25 @@ pub fn open_peer(ob: &mut Map<String, Value>) {
     }
 }
 
+/// 3x-ui writes the display name on its own comment line immediately above [Peer].
+fn peer_heading(previous: &str) -> Option<&str> {
+    let label = previous.strip_prefix('#')?.trim();
+    let setting = label.split_once('=').is_some_and(|(key, _)| {
+        key.trim().bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    });
+    (!label.is_empty() && !label.starts_with("@ws:") && !setting).then_some(label)
+}
+
 pub fn parse(text: &str, name: &str) -> Result<WgImport, LinkError> {
     let mut section = String::new();
     let mut iface: Vec<(String, String)> = Vec::new();
     let mut peers: Vec<Vec<(String, String)>> = Vec::new();
+    let mut previous = "";
+    let mut peer_name = None;
     for raw in text.trim_start_matches('\u{feff}').lines() {
-        // WireSock keeps its own options in comments other clients skip
         let raw = raw.trim();
+        let above = std::mem::replace(&mut previous, raw);
+        // WireSock keeps its own options in comments other clients skip
         let raw = raw.strip_prefix("#@ws:").unwrap_or(raw);
         let line = raw.split(['#', ';']).next().unwrap_or("").trim();
         if line.is_empty() {
@@ -91,6 +103,7 @@ pub fn parse(text: &str, name: &str) -> Result<WgImport, LinkError> {
         if line.starts_with('[') && line.ends_with(']') {
             section = line[1..line.len() - 1].trim().to_ascii_lowercase();
             if section == "peer" {
+                peer_name = peer_heading(above);
                 peers.push(Vec::new());
             }
             continue;
@@ -178,9 +191,14 @@ pub fn parse(text: &str, name: &str) -> Result<WgImport, LinkError> {
             own.join(", ")
         ));
     }
-    let default_name = if crate::awg::is_amnezia(&Value::Object(ob.clone())) { "AmneziaWG" } else { "WireGuard" };
-    let name = if name.trim().is_empty() { default_name.to_string() } else { name.trim().to_string() };
-    Ok(WgImport { profile: ParsedLink { name, outbound: Value::Object(ob) }, warnings, wiresock })
+    let outbound = Value::Object(ob);
+    let name = match (name.trim(), peers.len(), peer_name) {
+        ("", 1, Some(label)) => label,
+        ("", _, _) if crate::awg::is_amnezia(&outbound) => "AmneziaWG",
+        ("", _, _) => "WireGuard",
+        (given, _, _) => given,
+    };
+    Ok(WgImport { profile: ParsedLink { name: name.into(), outbound }, warnings, wiresock })
 }
 
 /// `[Interface]` options only WireSock understands.

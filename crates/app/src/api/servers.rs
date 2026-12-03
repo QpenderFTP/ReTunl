@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 
 use retunl_core::links::ParsedLink;
-use retunl_core::{wgconf, Profile, WireSock};
+use retunl_core::{wgconf, WireSock};
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
 use super::{St, R};
-use crate::probe::{self, Latency};
+use crate::probe::Latency;
 use crate::speed::{self, SpeedResult};
 use crate::state::{add_profiles, forget_profiles};
 use crate::sys::{self, Adapter};
@@ -192,19 +192,11 @@ pub async fn list_adapters() -> R<Vec<Adapter>> {
 #[tauri::command]
 pub async fn test_latency(st: St<'_>, ids: Option<Vec<String>>) -> R<HashMap<String, Latency>> {
     let data = st.snapshot();
-    // a server WireSock runs right now is measured through WireSock
-    let link = st.engine.wiresock_link();
-    let profiles: Vec<Profile> = data
-        .profiles
-        .iter()
+    let profiles = data.profiles.iter()
         .filter(|p| ids.as_ref().is_none_or(|ids| ids.contains(&p.id)))
-        .cloned()
-        .map(|p| wiresock::through_tunnel(p, link.as_ref()))
+        .map(|p| (p.id.clone(), p.address().map(|(host, _)| host)))
         .collect();
-    if profiles.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let mut results = probe::measure(&st.paths, &data.settings, profiles, st.engine.job()).await?;
+    let mut results = crate::icmp::measure(profiles).await;
     // A probe can finish after the user changes the profile or its engine.
     let current = locked(&st.data);
     results.retain(|id, _| current.profile(id).is_some_and(|p| data.profile(id) == Some(p)));
