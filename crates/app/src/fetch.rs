@@ -280,6 +280,8 @@ fn unpack_core(buf: Vec<u8>) -> Result<Vec<(String, Vec<u8>)>, String> {
 }
 
 pub struct SubResponse {
+    pub routing: Option<String>,
+    pub routing_enable: Option<String>,
     pub body: String,
     pub info: Option<SubscriptionInfo>,
     pub title: Option<String>,
@@ -297,7 +299,9 @@ pub async fn subscription(http: &reqwest::Client, url: &str, user_agent: &str) -
     }
     let header = |name: &str| r.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let info = header("subscription-userinfo").map(|h| subscription::parse_userinfo(&h));
+    let routing = header("autorouting").or_else(|| header("routing"));
+    let routing_enable = header("routing-enable");
     let title = header("profile-title").and_then(|h| subscription::decode_title(&h));
     let body = r.text().await.map_err(|e| short_err(&e))?;
-    Ok(SubResponse { body, info, title })
+    Ok(SubResponse { body, info, title, routing, routing_enable })
 }

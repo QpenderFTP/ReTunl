@@ -84,6 +84,7 @@ export function ruleSummary(r) {
 
 function ruleRow(r, i) {
   const total = D().rules.length;
+  const source = r.id.startsWith('server-route:') && D().subscriptions.find(s => s.id === r.id.split(':')[1]);
   return h('li.rule-row' + (r.enabled ? '' : '.off'), { data: { id: r.id } },
     h('span.grip', { title: 'Перетащите, чтобы изменить порядок' }, icon('grip', 'dots')),
     h('span.rule-num', String(i + 1)),
@@ -93,6 +94,7 @@ function ruleRow(r, i) {
     }),
     h('button.rule-main', { id: 'rule-' + r.id, onclick: () => openRuleEditor(r), title: 'Изменить правило' },
       h('span.rule-name', r.name),
+      source && h('span.rule-sum', 'Получено от сервера · ' + source.name),
       h('span.rule-sum', ruleSummary(r))),
     routeChip(r.route),
     h('button.icon-btn', {

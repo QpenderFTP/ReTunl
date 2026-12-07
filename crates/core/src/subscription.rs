@@ -10,6 +10,7 @@ use crate::wgconf;
 #[derive(Debug, Default, Clone)]
 pub struct ImportResult {
     pub profiles: Vec<ParsedLink>,
+    pub routing: Option<String>,
     /// Original share link of each profile (same order), when there was one.
     pub links: Vec<Option<String>>,
     /// (short form of the line, error text)
@@ -63,6 +64,10 @@ fn parse_inner(text: &str, depth: u8) -> ImportResult {
             continue;
         }
         let lower = line.to_ascii_lowercase();
+        if crate::autorouting::directive(line).is_some() {
+            out.routing = Some(line.to_owned());
+            continue;
+        }
         if lower.starts_with("http://") || lower.starts_with("https://") {
             out.urls.push(line.to_string());
             continue;
