@@ -232,7 +232,7 @@ async function updateSub(btn, sub) {
     try {
       const sum = await invoke('update_subscription', { id: sub.id });
       await refresh();
-      toast(`Подписка «${sub.name}» обновлена`, { detail: plural(sum.names.length, 'сервер', 'сервера', 'серверов') });
+      toast(`Подписка «${sub.name}» обновлена`, { detail: sum.warnings?.join(' · ') || plural(sum.names.length, 'сервер', 'сервера', 'серверов') });
     } catch (e) {
       errorToast(e);
       await refresh();

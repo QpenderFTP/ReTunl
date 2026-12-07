@@ -16,6 +16,7 @@ pub mod presets;
 pub mod rulesets;
 pub mod singbox;
 pub mod subscription;
+pub mod autorouting;
 pub mod util;
 pub mod wgconf;
 pub mod xray;
