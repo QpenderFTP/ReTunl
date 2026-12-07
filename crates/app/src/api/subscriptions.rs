@@ -38,19 +38,53 @@ async fn server_rules(http: &reqwest::Client, id: &str, resp: &fetch::SubRespons
     retunl_core::autorouting::rules(id, payload, flag)
 }
 
-pub(super) async fn add(st: &Arc<AppState>, url: String, name: Option<String>) -> R<ImportSummary> {
-    let url = url.trim().to_string();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("Адрес подписки должен начинаться с https://".into());
+async fn load_subscription(http: &reqwest::Client, url: &str) -> R<(fetch::SubResponse, subscription::ImportResult)> {
+    let resp = fetch::subscription(http, url, SUB_USER_AGENT).await?;
+    let parsed = subscription::parse_text(&resp.body);
+    if parsed.profiles.is_empty() {
+        return Err("Ответ не содержит поддерживаемых серверов".into());
     }
+    Ok((resp, parsed))
+}
+
+async fn resolve_subscription(http: &reqwest::Client, url: &str) -> R<(String, fetch::SubResponse, subscription::ImportResult)> {
+    if let Some(address) = url.strip_prefix("http://") {
+        let secure = format!("https://{address}");
+        let plain_check = load_subscription(http, url);
+        let secure_check = load_subscription(http, &secure);
+        tokio::pin!(plain_check, secure_check);
+        let result = tokio::select! {
+            biased;
+            result = &mut plain_check => match result {
+                Ok((resp, parsed)) => return Ok((url.to_owned(), resp, parsed)),
+                Err(err) => secure_check.await.map_err(|tls| format!("HTTP: {err}. HTTPS: {tls}")),
+            },
+            result = &mut secure_check => {
+                let plain = plain_check.await;
+                match plain {
+                    Ok((resp, parsed)) => return Ok((url.to_owned(), resp, parsed)),
+                    Err(err) => result.map_err(|tls| format!("HTTP: {err}. HTTPS: {tls}")),
+                }
+            }
+        };
+        let (resp, parsed) = result?;
+        return Ok((secure.clone(), resp, parsed));
+    }
+    if !url.starts_with("https://") {
+        return Err("Укажите адрес подписки с http:// или https://".into());
+    }
+    let (resp, parsed) = load_subscription(http, url).await?;
+    Ok((url.to_owned(), resp, parsed))
+}
+
+pub(super) async fn add(st: &Arc<AppState>, url: String, name: Option<String>) -> R<ImportSummary> {
+    let url = url.trim();
     if let Some(existing) = st.snapshot().subscriptions.iter().find(|s| s.url == url) {
         return update(st, &existing.id).await;
     }
-    let resp = fetch::subscription(&st.http, &url, SUB_USER_AGENT).await.map_err(|e| format!("Подписка: {e}"))?;
-    let parsed = subscription::parse_text(&resp.body);
-    if parsed.profiles.is_empty() {
-        let why = parsed.errors.first().map(|(_, e)| format!(" ({e})")).unwrap_or_default();
-        return Err(format!("В подписке не нашлось серверов, которые понимает sing-box{why}."));
+    let (url, resp, parsed) = resolve_subscription(&st.http, url).await?;
+    if let Some(existing) = st.snapshot().subscriptions.iter().find(|s| s.url == url) {
+        return update(st, &existing.id).await;
     }
     let id = new_id();
     let rules = server_rules(&st.http, &id, &resp, parsed.routing.as_deref()).await;
@@ -84,8 +118,8 @@ pub(super) async fn add(st: &Arc<AppState>, url: String, name: Option<String>) -
 
 async fn update(st: &Arc<AppState>, id: &str) -> R<ImportSummary> {
     let sub = st.snapshot().subscriptions.into_iter().find(|s| s.id == id).ok_or("Подписка не найдена")?;
-    let result = fetch::subscription(&st.http, &sub.url, SUB_USER_AGENT).await;
-    let resp = match result {
+    let result = resolve_subscription(&st.http, &sub.url).await;
+    let (url, resp, parsed) = match result {
         Ok(r) => r,
         Err(e) => {
             let msg = format!("Подписка «{}»: {e}", sub.name);
@@ -98,10 +132,6 @@ async fn update(st: &Arc<AppState>, id: &str) -> R<ImportSummary> {
             return Err(msg);
         }
     };
-    let parsed = subscription::parse_text(&resp.body);
-    if parsed.profiles.is_empty() {
-        return Err(format!("Подписка «{}» вернула пустой список — старые серверы оставлены.", sub.name));
-    }
     let names: Vec<String> = parsed.profiles.iter().map(|p| p.name.clone()).collect();
     let errors = parsed.errors.iter().map(|(w, e)| ImportErr { what: w.clone(), error: e.clone() }).collect();
     let profiles = parsed.profiles;
@@ -113,6 +143,7 @@ async fn update(st: &Arc<AppState>, id: &str) -> R<ImportSummary> {
         if let Ok(rules) = rules { retunl_core::autorouting::sync(&mut d.rules, &sub.id, rules); }
         merge_subscription(d, &sub.id, profiles);
         if let Some(s) = d.subscriptions.iter_mut().find(|s| s.id == sub.id) {
+            s.url = url;
             s.updated_at = Some(now_unix());
             s.last_error = warnings.first().cloned();
             if resp.info.is_some() {
@@ -186,6 +217,31 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
+    #[tokio::test]
+    async fn html_over_http_also_checks_https() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut saw_tls = false;
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 1024];
+                let n = stream.read(&mut buf).unwrap();
+                if buf[..n].starts_with(b"GET /sub?token=test ") {
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\n<html/>").unwrap();
+                } else {
+                    assert_eq!(buf[0], 0x16);
+                    saw_tls = true;
+                }
+            }
+            assert!(saw_tls);
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = resolve_subscription(&http, &format!("http://{addr}/sub?token=test")).await.err().unwrap();
+        assert!(error.contains("HTTP: Ответ не содержит"));
+        assert!(error.contains("HTTPS:"));
+        server.join().unwrap();
+    }
     #[tokio::test]
     async fn downloads_external_autorouting_when_importing_a_subscription() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
