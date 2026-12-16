@@ -20,6 +20,7 @@ use crate::{cisco, wiresock};
 #[derive(Serialize)]
 pub struct CoreInfo {
     path: Option<String>,
+    bundled: bool,
     expected: &'static str,
     /// sing-box-lx (AmneziaWG, XHTTP).
     lx_path: Option<String>,
@@ -79,13 +80,16 @@ pub fn get_state(st: St<'_>) -> View {
         }
     }
     let needs = core_needs(&data);
+    let core = st.paths.find_core();
+    let bundled = cfg!(windows) && core.as_ref() == Some(&st.paths.bundled_core());
     View {
         data,
         status: st.engine.status(),
         elevated: st.elevated,
         core: CoreInfo {
-            path: st.paths.find_core().map(|p| p.display().to_string()),
-            expected: retunl_core::SING_BOX_VERSION,
+            path: core.map(|p| p.display().to_string()),
+            bundled,
+            expected: if bundled { "1.14.4-retunl.1" } else { retunl_core::SING_BOX_VERSION },
             lx_path: st.paths.find_lx_core().map(|p| p.display().to_string()),
             lx_expected: retunl_core::SING_BOX_LX_VERSION,
             xray_installed: cfg!(windows) && st.paths.xray_path().is_file(),

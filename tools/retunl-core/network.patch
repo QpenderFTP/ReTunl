@@ -1,0 +1,63 @@
+--- a/route/network.go
++++ b/route/network.go
+@@ -63,6 +63,7 @@ type NetworkManager struct {
+ 	interfaceUpdateAccess   sync.Mutex
+ 	interfaceUpdateCancel   context.CancelFunc
+ 	networkResetPending     bool
++	retunlPrevious          retunlPath // guarded by interfaceUpdateAccess
+ 	resetRunAccess          sync.Mutex
+ 	powerUpdateAccess       sync.Mutex
+ 	powerUpdateCancel       context.CancelFunc
+@@ -508,6 +509,11 @@ func (r *NetworkManager) notifyInterfaceUpdate(_ *control.Interface, _ int) {
+ func (r *NetworkManager) dispatchInterfaceUpdateLocked() {
+ 	defaultInterface := r.interfaceMonitor.DefaultInterface()
+ 	if defaultInterface == nil {
++		// An outage must invalidate even an identical-looking route on return.
++		r.retunlPrevious = retunlPath{}
++		if r.interfaceUpdateCancel != nil {
++			r.interfaceUpdateCancel()
++		}
+ 		r.pauseManager.NetworkPause()
+ 		r.logger.Error("missing default interface")
+ 		return
+@@ -559,15 +565,36 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
+ 		return
+ 	}
+ 	r.updateNetworkEnvironment()
++	path := retunlSnapshot(defaultInterface)
+ 	r.interfaceUpdateAccess.Lock()
+-	resetNetwork := ctx.Err() == nil && r.networkResetPending
+-	if resetNetwork {
+-		r.networkResetPending = false
++	if ctx.Err() != nil {
++		r.interfaceUpdateAccess.Unlock()
++		return
+ 	}
++	resetNetwork := r.networkResetPending
++	keep := path.same(r.retunlPrevious)
++	r.retunlPrevious = path
++	r.networkResetPending = false
+ 	r.interfaceUpdateAccess.Unlock()
+ 	if resetNetwork {
+-		r.ResetNetwork(ctx)
++		r.retunlApplyUpdate(ctx, keep)
++	}
++}
++
++// Only the interface notification path uses this decision. Explicit resets,
++// sleep/resume and network loss still use the full upstream reset.
++func (r *NetworkManager) retunlApplyUpdate(ctx context.Context, keep bool) {
++	if keep {
++		r.logger.Info("ReTunl: route unchanged, keeping sessions")
++		// Refresh DNS transports, HTTP clients and process lookup caches. Do not
++		// call CloseAll or the TUN listener that purges active NAT mappings.
++		r.router.ResetNetwork()
++		return
++	}
++	if retunlMode != "" {
++		r.logger.Warn("ReTunl: route changed or unknown, full reset")
+ 	}
++	r.ResetNetwork(ctx)
+ }
+ 
+ func (r *NetworkManager) notifyWindowsPowerEvent(event int) {

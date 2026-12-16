@@ -617,7 +617,14 @@ impl Engine {
         // Android may first ask the user to allow the VPN: off the async threads
         let sys::Launch { mut child, log, slow_start, stop } = {
             let (core, cfg, dir) = (core.to_path_buf(), config.to_path_buf(), paths.run_dir());
-            blocking(move || sys::launch_core(&core, &cfg, &dir, tun && !elevated)).await??
+            #[cfg(windows)]
+            let ipv6 = data.settings.ipv6;
+            blocking(move || {
+                #[cfg(windows)]
+                { sys::launch_core(&core, &cfg, &dir, tun, ipv6) }
+                #[cfg(not(windows))]
+                { sys::launch_core(&core, &cfg, &dir, tun && !elevated) }
+            }).await??
         };
         if let Some(job) = &self.job {
             job.assign(&child);
