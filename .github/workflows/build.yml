@@ -52,7 +52,7 @@ jobs:
           get() { # url sha256 folder
             curl -fsSL "$1" -o core.zip
             echo "$2  core.zip" | sha256sum -c -
-            mkdir -p "$3" && unzip -q -o core.zip -d "$3" && rm core.zip
+            mkdir -p "$3" && "$SYSTEMROOT/System32/tar.exe" -xf core.zip -C "$3" && rm core.zip
           }
           get "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box-$SING_BOX_VERSION-windows-amd64.zip" \
             99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df .tools/sing-box
