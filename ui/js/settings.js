@@ -180,6 +180,9 @@ export const settingsPage = {
     ].filter(Boolean)));
 
     const coreRow = (kind, title, path, note) => {
+      if (kind === 'official' && v.core.bundled) {
+        return setRow(`ReTunl Core ${v.core.expected}`, 'Обновляется вместе с ReTunl.', h('span.mono', path));
+      }
       const bar = h('div.progress', { hidden: true }, h('div.progress-bar'));
       coreBars[kind] = bar;
       const btn = h('button.btn.small', { onclick: () => downloadCore(btn, kind) }, icon('down'), path ? 'Скачать заново' : 'Скачать ядро');

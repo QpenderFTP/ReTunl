@@ -98,6 +98,10 @@ impl Paths {
         self.local_dir.join("run")
     }
 
+    pub fn bundled_core(&self) -> PathBuf {
+        self.exe_dir.join("core/retunl-core.exe")
+    }
+
     /// sing-box: `RETUNL_CORE`, next to the app, or the downloaded copy.
     /// On Android it is built into the app (both kinds: sing-box-lx).
     pub fn find_core(&self) -> Option<PathBuf> {
@@ -111,6 +115,8 @@ impl Paths {
             }
         }
         [
+            #[cfg(windows)]
+            self.bundled_core(),
             self.exe_dir.join("core").join(CORE_EXE),
             self.exe_dir.join(CORE_EXE),
             self.core_dir().join(CORE_EXE),

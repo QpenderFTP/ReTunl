@@ -1,0 +1,2 @@
+tools/retunl-core/*.go text eol=lf
+tools/retunl-core/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

@@ -51,9 +51,16 @@ pub struct Launch {
     pub stop: Stop,
 }
 
-pub fn launch_core(core: &Path, cfg: &Path, run_dir: &Path, _tun: bool) -> Result<Launch, String> {
+// Both the main TUN and the WireSock helper must retain their UDP mappings.
+pub fn core_command(core: &Path, tun: bool, ipv6: bool) -> Command {
+    let mut cmd = Command::new(core);
+    cmd.env("RETUNL_SESSION_GUARD", if !tun { "off" } else if ipv6 { "dual" } else { "ipv4" });
+    cmd
+}
+
+pub fn launch_core(core: &Path, cfg: &Path, run_dir: &Path, tun: bool, ipv6: bool) -> Result<Launch, String> {
     use std::process::Stdio;
-    let child = Command::new(core)
+    let child = core_command(core, tun, ipv6)
         .args(["run", "--disable-color", "-c"])
         .arg(cfg)
         .arg("-D")

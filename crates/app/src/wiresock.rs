@@ -187,7 +187,8 @@ pub async fn start(plan: Plan, core: &Path, run_dir: &Path, settings: &Settings,
     let cfg_path = run_dir.join("wiresock-helper.json");
     std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?)
         .map_err(|e| format!("Не удалось записать настройки помощника WireSock: {e}"))?;
-    let mut helper = Command::new(&exe)
+    let tun = settings.mode == retunl_core::InboundMode::Tun;
+    let mut helper = crate::sys::core_command(&exe, tun, settings.ipv6)
         .args(["run", "--disable-color", "-c"])
         .arg(&cfg_path)
         .arg("-D")

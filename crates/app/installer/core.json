@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": [
+      "core/retunl-core.exe",
+      "core/libcronet.dll",
+      "core/LICENSE",
+      "core/COPYING.txt"
+    ]
+  }
+}
