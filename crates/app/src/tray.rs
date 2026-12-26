@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -12,8 +13,12 @@ use crate::util::locked;
 const ICON_ON: &[u8] = include_bytes!("../icons/tray-on.png");
 const ICON_OFF: &[u8] = include_bytes!("../icons/tray-off.png");
 
+#[derive(Clone)]
 pub struct Tray {
     toggle: MenuItem<Wry>,
+    details: MenuItem<Wry>,
+    speed: MenuItem<Wry>,
+    ips: MenuItem<Wry>,
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
@@ -21,7 +26,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     let toggle = MenuItem::with_id(app, "toggle", "Подключить", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &toggle, &sep, &quit_item])?;
+    let info = |id: &str, text: &str| MenuItem::with_id(app, id, text, false, None::<&str>);
+    let details = info("details", "Отключено")?;
+    let speed = info("speed", "Скорость —")?;
+    let ips = info("ips", "IP —")?;
+    let menu = Menu::with_items(app, &[&details, &speed, &ips, &sep, &show, &toggle, &quit_item])?;
     TrayIconBuilder::with_id("main")
         .icon(Image::from_bytes(ICON_OFF)?)
         .tooltip("ReTunl — отключено")
@@ -39,7 +48,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
             }
         })
         .build(app)?;
-    Ok(Tray { toggle })
+    Ok(Tray { toggle, details, speed, ips })
 }
 
 pub fn update(app: &AppHandle, status: &Status) {
@@ -61,11 +70,68 @@ pub fn update(app: &AppHandle, status: &Status) {
         let _ = tray.set_tooltip(Some(&tooltip));
     }
     let state = app.state::<Arc<AppState>>();
-    let guard = locked(&state.tray);
-    if let Some(t) = guard.as_ref() {
+    // Menu operations may wait for the UI thread, which also reads the tray.
+    let tray = locked(&state.tray).clone();
+    if let Some(t) = tray {
         let text = if matches!(status.phase, Phase::Running | Phase::Starting) { "Отключить" } else { "Подключить" };
         let _ = t.toggle.set_text(text);
+        let _ = t.details.set_text(tooltip.replace('&', "&&"));
+        let _ = t.speed.set_text("Скорость —");
+        let _ = t.ips.set_text("IP —");
     }
+}
+
+fn rate(bytes: f64) -> String {
+    if bytes >= 1_048_576.0 {
+        format!("{:.1} МБ/с", bytes / 1_048_576.0)
+    } else {
+        format!("{:.0} КБ/с", bytes / 1024.0)
+    }
+}
+
+pub fn monitor(app: AppHandle, state: Arc<AppState>) {
+    tauri::async_runtime::spawn(async move {
+        let mut previous: Option<(u64, Instant, u64, u64)> = None;
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let Some((id, down, up, ips)) = state.engine.tray_sample().await else {
+                previous = None;
+                continue;
+            };
+            let now = Instant::now();
+            let speed = match previous.replace((id, now, down, up)) {
+                Some((last, at, d, u)) if last == id => {
+                    let dt = now.duration_since(at).as_secs_f64().max(0.1);
+                    format!("↓ {}  ↑ {}", rate(down.saturating_sub(d) as f64 / dt),
+                        rate(up.saturating_sub(u) as f64 / dt))
+                }
+                _ => "Измеряю скорость…".into(),
+            };
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let state = h.state::<Arc<AppState>>();
+                if !state.engine.is_current(id) { return; }
+                let status = state.engine.status();
+                if status.phase != Phase::Running { return; }
+                let name = status.profile.as_deref().unwrap_or("Подключено");
+                if let Some(t) = locked(&state.tray).as_ref() {
+                    let _ = t.speed.set_text(&speed);
+                    let _ = t.ips.set_text(ips.as_deref().unwrap_or("IP —"));
+                }
+                if let Some(tray) = h.tray_by_id("main") {
+                    let name: String = name.chars().take(32).collect();
+                    let mut tip = format!("ReTunl · {name}\n{speed}");
+                    if let Some(ips) = ips {
+                        if tip.encode_utf16().count() + ips.len() < 126 {
+                            tip.push('\n');
+                            tip.push_str(&ips);
+                        }
+                    }
+                    let _ = tray.set_tooltip(Some(tip));
+                }
+            });
+        }
+    });
 }
 
 pub fn show_main(app: &AppHandle) {

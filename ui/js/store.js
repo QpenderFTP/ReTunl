@@ -395,40 +395,17 @@ export async function importClipboard() {
 // ---------- QR codes (Android) ----------
 
 let scanning = false;
-export const isScanning = () => scanning;
-export const cancelScan = () => invoke('plugin:barcode-scanner|cancel').catch(() => { /* already closed */ });
-
-/**
- * A server link or subscription address from a QR code. The camera is under the page:
- * the page turns transparent and shows only a frame, a hint and «Отмена».
- */
 export async function scanQr() {
   if (scanning) return;
-  // asks only the first time; after «Запретить» Android answers by itself
-  const perm = await invoke('plugin:barcode-scanner|request_permissions').catch(() => null);
-  if (!perm || perm.camera !== 'granted') {
-    errorToast('Нет доступа к камере. Его можно включить в настройках Android: Приложения → ReTunl → Разрешения.');
-    return;
-  }
-  const cover = h('div.scan', { role: 'dialog', 'aria-label': 'Сканирование QR-кода' },
-    h('div.scan-frame'),
-    h('p.scan-text', 'Наведите камеру на QR-код со ссылкой на сервер или адресом подписки'),
-    h('button.btn.big.scan-cancel', { type: 'button', onclick: cancelScan }, 'Отмена'));
-  document.body.append(cover);
-  document.documentElement.classList.add('scanning');
   scanning = true;
-  let text = '';
   try {
-    const res = await invoke('plugin:barcode-scanner|scan', { windowed: true, formats: ['QR_CODE'] });
-    text = ((res && res.content) || '').trim();
+    const text = (await invoke('scan_qr'))?.trim();
+    if (text) await importText(text);
   } catch (e) {
-    if (!/cancel/i.test(errText(e))) errorToast(e);
+    errorToast(e);
   } finally {
     scanning = false;
-    cover.remove();
-    document.documentElement.classList.remove('scanning');
   }
-  if (text) await importText(text);
 }
 
 export async function importFile() {

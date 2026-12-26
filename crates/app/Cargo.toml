@@ -47,7 +47,6 @@ reqwest = { version = "0.12", default-features = false, features = ["native-tls"
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-retunl-vpn = { path = "../vpn-android" }
 tauri-plugin-fs = "2"
-tauri-plugin-barcode-scanner = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(unix)'.dependencies]

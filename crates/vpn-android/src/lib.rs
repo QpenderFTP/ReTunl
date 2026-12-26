@@ -131,3 +131,13 @@ pub fn allow_install_update() -> Result<(), String> {
 pub fn install_update(path: &str) -> Result<(), String> {
     call::<Value>("installUpdate", json!({ "path": path })).map(|_| ())
 }
+
+pub fn scan_qr() -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    struct Scan { content: Option<String> }
+    call::<Scan>("scanQr", json!({})).map(|scan| scan.content)
+}
+
+pub fn tray_info(port: u16, profile: &str, addresses: &str) -> Result<(), String> {
+    call::<Value>("trayInfo", json!({ "port": port, "profile": profile, "addresses": addresses })).map(|_| ())
+}

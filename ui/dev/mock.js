@@ -100,7 +100,7 @@
     logs.push({ seq: ++seq, time: d.toTimeString().slice(0, 8), level, source, text });
     if (logs.length > 4000) logs.shift();
   };
-  log('info', 'ReTunl 0.3.4 запущен', 'app');
+  log('info', 'ReTunl 0.3.5 запущен', 'app');
 
   const setStatus = (s) => { status = { ...status, ...s }; emit('status', clone(status)); };
 
@@ -383,7 +383,7 @@
 
   const handlers = {
     ...adminHandlers,
-    get_state:() => ({ data: { ...data, profiles: data.profiles.map(p => ({ ...p, xray: usesXray(p) })) }, status, elevated: !/user/.test(location.hash), core: { path: core, expected: '1.14.4', lx_path: lxCore, lx_expected: '1.14.4-lx.32', xray_installed: xrayInstalled, xray_version: '26.11.9', needs: needs() }, latency, autostart, version: '0.3.4', data_dir: ANDROID ? '/data/user/0/app.retunl/files' : MAC ? '/Users/me/Library/Application Support/ReTunl' : 'C:\\Users\\me\\AppData\\Roaming\\ReTunl', portable: false, warning: null, platform: ANDROID ? 'android' : MAC ? 'macos' : 'windows', blocks: clone(blocks), speed, speed_targets: SPEED_TARGETS, wiresock: /nows/.test(location.hash) ? null : 'C:\\Program Files\\WireSock VPN Client\\bin\\wiresock-client.exe', cisco: /nocisco/.test(location.hash) || MAC || ANDROID ? null : 'C:\\Program Files (x86)\\Cisco\\Cisco Secure Client\\vpncli.exe' }),
+    get_state:() => ({ data: { ...data, profiles: data.profiles.map(p => ({ ...p, xray: usesXray(p) })) }, status, elevated: !/user/.test(location.hash), core: { path: core, expected: '1.14.4', lx_path: lxCore, lx_expected: '1.14.4-lx.32', xray_installed: xrayInstalled, xray_version: '26.11.9', needs: needs() }, latency, autostart, version: '0.3.5', data_dir: ANDROID ? '/data/user/0/app.retunl/files' : MAC ? '/Users/me/Library/Application Support/ReTunl' : 'C:\\Users\\me\\AppData\\Roaming\\ReTunl', portable: false, warning: null, platform: ANDROID ? 'android' : MAC ? 'macos' : 'windows', blocks: clone(blocks), speed, speed_targets: SPEED_TARGETS, wiresock: /nows/.test(location.hash) ? null : 'C:\\Program Files\\WireSock VPN Client\\bin\\wiresock-client.exe', cisco: /nocisco/.test(location.hash) || MAC || ANDROID ? null : 'C:\\Program Files (x86)\\Cisco\\Cisco Secure Client\\vpncli.exe' }),
     get_catalog: () => CATALOG,
     import_text: ({ text }) => {
       if (text.trim().startsWith('retunl-bundle:')) return summary({ bundle: text.trim() });
@@ -462,10 +462,10 @@
       Object.assign(latency, res);
       return res;
     },
-    save_rule: ({ rule }) => {
+    save_rule: ({ rule, first }) => {
       if (!rule.name) throw 'Укажите название правила';
       if (!rule.apps.length && !rule.domains.length && !rule.ips.length && !rule.rule_sets.length && !rule.ports.length && !rule.network) throw 'Добавьте хотя бы одно условие: программу, сайт, адрес, список или порт';
-      if (!rule.id) { rule.id = id(); data.rules.push(rule); } else data.rules = data.rules.map((r) => (r.id === rule.id ? rule : r));
+      if (!rule.id) { rule.id = id(); if (first) data.rules.unshift(rule); else data.rules.push(rule); } else data.rules = data.rules.map((r) => (r.id === rule.id ? rule : r));
       return rule;
     },
     delete_rule: ({ id: rid }) => { data.rules = data.rules.filter((r) => r.id !== rid); },
@@ -557,6 +557,9 @@
       const up = Math.floor(20000 + Math.random() * 90000);
       const down = Math.floor(300000 + Math.random() * 2400000);
       totals.up += up; totals.down += down;
+      if (location.hash.includes('timeouts')) {
+        log('error', 'open connection to video.example.org:443 using outbound/direct[direct]: i/o timeout');
+      }
       if (Math.random() < 0.3) conns.shift();
       if (Math.random() < 0.5) conns.push(makeConn(Math.floor(Math.random() * 100)));
       conns.forEach((c) => { c.up += Math.floor(Math.random() * 3000); c.down += Math.floor(Math.random() * 60000); });
@@ -616,8 +619,11 @@
     },
     open_data_dir: () => {},
     open_url: () => {},
-    check_update: () => location.hash.includes('update') ? '0.3.4' : null,
-    install_update: () => wait(400),
+    check_update: () => location.hash.includes('update') ? { version: '0.3.6', notes: '• Добавлены три темы оформления.\n• Исправлено отображение программ в разделе «Активность».' } : null,
+    install_update: async () => {
+      for (let i = 1; i <= 20; i++) { await wait(100); emit('update-progress', i * 5); }
+    },
+    scan_qr: () => window.prompt('Содержимое QR-кода'),
     app_ready: () => {},
     quit_app: () => {},
   };

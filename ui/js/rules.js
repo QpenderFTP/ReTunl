@@ -338,7 +338,7 @@ function autoName(r) {
  * Open the editor for an existing rule, or a new one with some fields filled in.
  * With `asPreset` it edits one of the user's own templates instead.
  */
-export function openRuleEditor(rule, { asPreset = false, onSaved } = {}) {
+export function openRuleEditor(rule, { asPreset = false, onSaved, first = false } = {}) {
   const isNew = !rule || !rule.id;
   const r = {
     id: '', name: '', enabled: true, match_all: false, apps: [], domains: [], ips: [], ports: [], rule_sets: [],
@@ -496,7 +496,8 @@ export function openRuleEditor(rule, { asPreset = false, onSaved } = {}) {
           return;
         }
         delete out.description;
-        await invoke('save_rule', { rule: out });
+        await invoke('save_rule', { rule: out, first });
+        if (onSaved) onSaved();
         dl.close();
         await refresh();
         toast(isNew ? `Правило «${out.name}» добавлено` : 'Правило сохранено');
@@ -508,6 +509,7 @@ export function openRuleEditor(rule, { asPreset = false, onSaved } = {}) {
 
   const field = (label, note, ...controls) => h('div.field', h('div.field-label', label), controls, note && h('p.field-note', note));
   const body = [
+    first && h('p.set-note', 'После сохранения правило появится в начале списка. VPN переподключится.'),
     h('div.editor-top',
       h('div.field.grow', h('label.field-label', { htmlFor: 're-name' }, asPreset ? 'Название шаблона' : 'Название'), name),
       h('div.field', h('div.field-label', 'Куда направить'), routePicker(r.route, (v) => { r.route = v; }))),

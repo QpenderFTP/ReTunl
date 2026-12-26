@@ -4166,7 +4166,7 @@ dependencies = [
 
 [[package]]
 name = "retunl"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -4189,7 +4189,6 @@ dependencies = [
  "tar",
  "tauri",
  "tauri-build",
- "tauri-plugin-barcode-scanner",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
@@ -4205,7 +4204,7 @@ dependencies = [
 
 [[package]]
 name = "retunl-core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
@@ -5365,20 +5364,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-barcode-scanner"
-version = "2.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b57ad7e6ed3e8927205dade785400d9829b8208f59cfe24324fcb324f61482b2"
-dependencies = [
- "log",
- "serde",
- "serde_json",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "tauri-plugin-clipboard-manager"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5437,7 +5422,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-retunl-vpn"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",

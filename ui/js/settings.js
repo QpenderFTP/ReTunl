@@ -77,6 +77,10 @@ function adapterSelect(id, value) {
   return sel;
 }
 
+function palette() {
+  try { return localStorage.getItem('palette') || 'steel'; } catch { return 'steel'; }
+}
+
 function getTheme() {
   try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; }
 }
@@ -85,6 +89,7 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)');
 
 export function applyTheme(t = getTheme()) {
   const root = document.documentElement;
+  root.dataset.palette = palette();
   if (t === 'light' || t === 'dark') root.dataset.theme = t;
   else delete root.dataset.theme;
   // Android draws its status bar over the page: icons to match the theme
@@ -103,7 +108,20 @@ export const settingsPage = {
     const v = store.view;
     const set = S();
     const running = isOn(ST().phase);
-    root.append(pageHead('Настройки', [], running ? 'Изменения применяются сразу: подключение перезапустится на пару секунд.' : null));
+    root.append(pageHead('Настройки', [], running ? 'Изменение сетевых параметров перезапустит подключение.' : null));
+
+    root.append(section('Оформление', [
+      setRow('Режим', null, seg([{ value: 'system', label: `Как в ${osName()}` }, { value: 'light', label: 'Светлое' }, { value: 'dark', label: 'Тёмное' }], getTheme(), (t) => {
+        try { localStorage.setItem('theme', t); } catch { /* private mode */ }
+        applyTheme(t);
+      }, { label: 'Оформление' })),
+      setRow('Тема', 'Цвет фона, кнопок, маршрутов и графиков', seg([
+        { value: 'steel', label: 'Сталь' }, { value: 'pine', label: 'Хвоя' }, { value: 'graphite', label: 'Графит' },
+      ], palette(), (value) => {
+        try { localStorage.setItem('palette', value); } catch { /* private mode */ }
+        document.documentElement.dataset.palette = value;
+      }, { label: 'Тема', cls: 'palette' })),
+    ]));
 
     const auto = v.autostart;
     let autoNote = 'ReTunl запустится в трее при входе в Windows.';
@@ -234,11 +252,10 @@ export const settingsPage = {
     ]));
 
     root.append(section('Программа', [
+      setRow(phone ? 'Публичные IP в уведомлении' : 'Публичные IP в трее',
+        'При подключении ReTunl проверит IP напрямую и через выбранный VPN на 1.1.1.1 (Cloudflare). Вход — ваш внешний IP до VPN, выход — IP через VPN. Изменение перезапустит подключение.',
+        toggle(set.tray_ips, on => patch({ tray_ips: on }), { id: 'set-tray-ips' }), 'set-tray-ips'),
       setRow('Обновления ReTunl', 'Проверка GitHub Releases при запуске и каждые 12 часов.', updateControl()),
-      setRow('Оформление', null, seg([{ value: 'system', label: `Как в ${osName()}` }, { value: 'light', label: 'Светлое' }, { value: 'dark', label: 'Тёмное' }], getTheme(), (t) => {
-        try { localStorage.setItem('theme', t); } catch { /* private mode */ }
-        applyTheme(t);
-      }, { label: 'Оформление' })),
       phone ? null : setRow('Папка с данными', v.portable ? `${v.data_dir} — портативный режим, всё хранится рядом с программой.` : v.data_dir,
         h('button.btn.small', { onclick: () => invoke('open_data_dir') }, icon('folder'), 'Открыть')),
       setRow('Конфигурация sing-box', 'То, что получит ядро при подключении. Полезно, если что-то идёт не так.',

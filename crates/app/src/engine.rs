@@ -124,6 +124,8 @@ pub struct StartRequest {
 struct Session {
     id: u64,
     clash: Clash,
+    #[cfg(desktop)]
+    addresses: OnceLock<String>,
     mode: InboundMode,
     mixed_port: u16,
     /// (rule name, text fragments identifying it in sing-box's rule string)
@@ -132,6 +134,7 @@ struct Session {
 
 /// A config that is written down and that the core accepts.
 struct Prepared {
+    ip_probe: Option<crate::public_ip::Probe>,
     /// The sing-box that runs it.
     core: PathBuf,
     kind: CoreKind,
@@ -478,7 +481,7 @@ impl Engine {
             direct_dns_tls,
             wiresock: wiresock_plan.as_ref().map(|p| p.link.clone()),
         };
-        let Prepared { core, kind, config, mut warnings } = self.prepare_config(&data, &paths, &http, &opts).await?;
+        let Prepared { core, kind, config, mut warnings, ip_probe } = self.prepare_config(&data, &paths, &http, &opts).await?;
 
         // WireSock first: it picks the network adapter before ReTunl's own is up
         if let Some(plan) = wiresock_plan {
@@ -502,7 +505,28 @@ impl Engine {
             signatures: session.signatures.clone(),
             status: st.clone(),
         });
+        #[cfg(target_os = "android")]
+        let profile = st.profile.clone().unwrap_or_default();
+        #[cfg(target_os = "android")]
+        {
+            let name = profile.clone();
+            let port = data.settings.controller_port;
+            let _ = blocking(move || tauri_plugin_retunl_vpn::tray_info(port, &name, "")).await;
+        }
         self.set_status(st);
+        if let Some(probe) = ip_probe {
+            let engine = self.clone();
+            #[cfg(target_os = "android")]
+            let port = data.settings.controller_port;
+            tauri::async_runtime::spawn(async move {
+                let addresses = probe.measure().await;
+                if !engine.is_current(session.id) { return; }
+                #[cfg(target_os = "android")]
+                let _ = blocking(move || tauri_plugin_retunl_vpn::tray_info(port, &profile, &addresses)).await;
+                #[cfg(desktop)]
+                let _ = session.addresses.set(addresses);
+            });
+        }
         self.log_app("INFO", "Подключено");
         Ok(())
     }
@@ -562,6 +586,7 @@ impl Engine {
         }
         let transport = xray::start(plan, paths, self.job.as_ref()).await?;
         self.lock().xray = transport;
+        let ip_probe = crate::public_ip::Probe::configure(&mut built, data);
         let config = paths.run_dir().join("config.json");
         let json = serde_json::to_vec_pretty(&built.config).map_err(|e| e.to_string())?;
         std::fs::write(&config, json).map_err(|e| format!("Не удалось записать конфигурацию: {e}"))?;
@@ -571,7 +596,7 @@ impl Engine {
         blocking(move || check_config(&exe, &file, &dir))
             .await?
             .map_err(|line| format!("sing-box не принял конфигурацию: {}", humanize(&line)))?;
-        Ok(Prepared { core, kind, config, warnings })
+        Ok(Prepared { core, kind, config, warnings, ip_probe })
     }
 
     /// WireSock and its helper, for the server that goes through them. Gives
@@ -652,6 +677,8 @@ impl Engine {
             .collect();
         let session = Arc::new(Session {
             id: self.next_id.fetch_add(1, Ordering::SeqCst),
+            #[cfg(desktop)]
+            addresses: OnceLock::new(),
             clash: Clash::new(data.settings.controller_port, secret),
             mode,
             mixed_port: data.settings.mixed_port,
@@ -713,7 +740,7 @@ impl Engine {
     }
 
     /// The connection `id` is still the current one.
-    fn is_current(&self, id: u64) -> bool {
+    pub(crate) fn is_current(&self, id: u64) -> bool {
         self.lock().session.as_ref().map(|s| s.id) == Some(id)
     }
 
@@ -738,6 +765,8 @@ impl Engine {
         };
         let session = Arc::new(Session {
             id: self.next_id.fetch_add(1, Ordering::SeqCst),
+            #[cfg(desktop)]
+            addresses: OnceLock::new(),
             clash: Clash::new(saved.port, &saved.secret),
             mode: InboundMode::Tun,
             mixed_port: 0,
@@ -916,6 +945,15 @@ impl Engine {
         } else {
             None
         }
+    }
+
+    // Tray sampling has its own baseline so polling a hidden window never
+    // distorts the graph when the window is opened again.
+    #[cfg(desktop)]
+    pub async fn tray_sample(&self) -> Option<(u64, u64, u64, Option<String>)> {
+        let s = self.session()?;
+        let totals = s.clash.connections::<serde::de::IgnoredAny>().await.ok()?;
+        self.is_current(s.id).then(|| (s.id, totals.download_total, totals.upload_total, s.addresses.get().cloned()))
     }
 
     pub async fn poll(&self, with_connections: bool, summary: bool) -> Poll {

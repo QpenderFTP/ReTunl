@@ -5,7 +5,7 @@ import {
 } from './lib.js';
 import {
   store, on, emit, refresh, ST, D, activeProfile, toggleConnection, adminDialog, isOn, isAndroid,
-  isScanning, cancelScan, profile, connect,
+  profile, connect,
 } from './store.js';
 import { overview, speedProgress } from './overview.js';
 import { servers } from './servers.js';
@@ -90,8 +90,7 @@ function backButton() {
   if (!isAndroid()) return;
   window.retunlBack = () => {
     const open = [...document.querySelectorAll('dialog[open]')].pop();
-    if (isScanning()) cancelScan();
-    else if (open) open.close();
+    if (open) open.close();
     else if (menuOpen()) closeMenu();
     else if (store.page !== 'overview') navigate('overview');
     else return 'background';

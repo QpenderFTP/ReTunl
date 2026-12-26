@@ -193,3 +193,11 @@ pub async fn quit_app(app: AppHandle, st: St<'_>) -> R<()> {
     app.exit(0);
     Ok(())
 }
+
+#[tauri::command(async)]
+pub fn scan_qr() -> R<Option<String>> {
+    #[cfg(target_os = "android")]
+    return tauri_plugin_retunl_vpn::scan_qr();
+    #[cfg(not(target_os = "android"))]
+    Err("Сканирование доступно на Android".into())
+}

@@ -425,6 +425,7 @@ pub struct Settings {
     /// through Task Scheduler and does not.
     pub run_as_admin: bool,
     pub speed: SpeedPrefs,
+    pub tray_ips: bool,
 }
 
 impl Default for Settings {
@@ -451,6 +452,7 @@ impl Default for Settings {
             // «Все программы», the default mode, needs admin rights on Windows anyway
             run_as_admin: true,
             speed: SpeedPrefs::default(),
+            tray_ips: false,
         }
     }
 }

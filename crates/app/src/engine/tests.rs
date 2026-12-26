@@ -268,3 +268,45 @@ async fn wiresock_live_in(tun: bool) {
     say("PASSED");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn public_ip_probe_is_opt_in_and_limited_to_the_trace_endpoint() {
+    use crate::public_ip::Probe;
+    use retunl_core::Profile;
+    let dir = tempfile::tempdir().unwrap();
+    let mut data = AppData::default();
+    let parsed = retunl_core::links::parse_link("socks5://127.0.0.1:19080#Test").unwrap();
+    data.profiles.push(Profile::new("x", "Test", parsed.outbound));
+    data.settings.active_profile = Some("x".into());
+    let opts = BuildOptions {
+        ruleset_dir: dir.path().into(),
+        controller_secret: "test".into(),
+        cache_file: None,
+        extended_available: false,
+        direct_dns_tls: false,
+        wiresock: None,
+    };
+    let mut built = singbox::build(&data, &opts).unwrap();
+    let original = built.config.clone();
+    assert!(Probe::configure(&mut built, &data).is_none());
+    assert_eq!(built.config, original);
+    data.settings.tray_ips = true;
+    Probe::configure(&mut built, &data).unwrap();
+    let inbound = built.config["inbounds"].as_array().unwrap().last().unwrap();
+    assert_eq!(inbound["listen"], "127.0.0.1");
+    assert_eq!(inbound["users"].as_array().unwrap().len(), 2);
+    let rules = built.config["route"]["rules"].as_array().unwrap();
+    assert_eq!(rules[0]["outbound"], "direct");
+    assert_eq!(rules[1]["outbound"], "Test");
+    assert_eq!(rules[2]["action"], "reject");
+    for rule in &rules[0..2] {
+        assert_eq!(rule["inbound"], inbound["tag"]);
+        assert_eq!(rule["ip_cidr"], "1.1.1.1/32");
+        assert_eq!(rule["port"], 443);
+    }
+    let file = dir.path().join("ip.json");
+    std::fs::write(&file, serde_json::to_vec(&built.config).unwrap()).unwrap();
+    for bin in [test_core(), std::env::var_os("SING_BOX_LX").map(PathBuf::from)].into_iter().flatten() {
+        check_config(&bin, &file, dir.path()).unwrap();
+    }
+}

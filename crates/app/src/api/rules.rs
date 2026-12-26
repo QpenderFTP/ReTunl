@@ -19,7 +19,7 @@ fn clean(list: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn save_rule(st: St<'_>, rule: Rule) -> R<Rule> {
+pub fn save_rule(st: St<'_>, rule: Rule, first: Option<bool>) -> R<Rule> {
     let mut rule = rule;
     rule.name = rule.name.trim().to_string();
     rule.apps = clean(rule.apps);
@@ -41,6 +41,7 @@ pub fn save_rule(st: St<'_>, rule: Rule) -> R<Rule> {
     st.mutate(|d| {
         match d.rules.iter_mut().find(|r| r.id == rule.id) {
             Some(r) => *r = rule,
+            None if first == Some(true) => d.rules.insert(0, rule),
             None => d.rules.push(rule),
         }
         Ok(())

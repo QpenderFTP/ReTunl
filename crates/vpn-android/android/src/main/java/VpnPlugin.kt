@@ -27,10 +27,19 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import com.journeyapps.barcodescanner.ScanOptions
+import com.journeyapps.barcodescanner.ScanContract
 import io.nekohasekai.libbox.Libbox
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+
+@InvokeArg
+class TrayArgs {
+    var port: Int = 0
+    var profile: String = ""
+    var addresses: String = ""
+}
 
 @InvokeArg
 class StartArgs {
@@ -108,6 +117,45 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 }
             })
         }
+    }
+
+    @Command
+    fun trayInfo(invoke: Invoke) {
+        val args = invoke.parseArgs(TrayArgs::class.java)
+        activity.sendBroadcast(Intent(RetunlVpnService.ACTION_INFO)
+            .setPackage(activity.packageName)
+            .putExtra("port", args.port)
+            .putExtra("profile", args.profile)
+            .putExtra("addresses", args.addresses))
+        invoke.resolve(JSObject())
+    }
+
+    // A dedicated Activity owns the camera, permission request and Back button.
+    @Command
+    fun scanQr(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                val intent = ScanOptions()
+                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setPrompt("Наведите камеру на QR-код сервера или подписки")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+                    .createScanIntent(activity)
+                startActivityForResult(invoke, intent, "qrScanned")
+            } catch (e: Exception) {
+                invoke.reject("Не удалось открыть камеру: " + e.message)
+            }
+        }
+    }
+
+    @ActivityCallback
+    fun qrScanned(invoke: Invoke, result: ActivityResult) {
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            invoke.reject("Разрешите доступ к камере в настройках Android → Приложения → ReTunl.")
+            return
+        }
+        val value = ScanContract().parseResult(result.resultCode, result.data).contents
+        invoke.resolve(JSObject().apply { put("content", value ?: JSONObject.NULL) })
     }
 
     @Command

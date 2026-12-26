@@ -4,7 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
+import android.net.TrafficStats
+import android.os.Process
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledFuture
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
@@ -23,6 +33,7 @@ import java.util.concurrent.Executors
  */
 class RetunlVpnService : VpnService() {
     companion object {
+        const val ACTION_INFO = "app.retunl.vpn.INFO"
         const val ACTION_START = "app.retunl.vpn.START"
         const val ACTION_STOP = "app.retunl.vpn.STOP"
         const val EXTRA_ID = "id"
@@ -31,15 +42,64 @@ class RetunlVpnService : VpnService() {
     }
 
     @Volatile var tun: ParcelFileDescriptor? = null
-    private val work = Executors.newSingleThreadExecutor()
+    private val work = Executors.newSingleThreadScheduledExecutor()
     private var server: CommandServer? = null
     private var current: String? = null
     @Volatile private var finished = true
+
+    private var ticker: ScheduledFuture<*>? = null
+    private var controllerPort = 0
+    private var profile = ""
+    private var addresses = ""
+    private var speed = ""
+
+    private val info = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            later {
+                if (server != null && controllerPort == intent.getIntExtra("port", -1)) {
+                    profile = intent.getStringExtra("profile").orEmpty().take(80)
+                    addresses = intent.getStringExtra("addresses").orEmpty()
+                    refreshNote()
+                }
+            }
+        }
+    }
+
+    private fun refreshNote() {
+        if (finished || server == null) return
+        val nm = getSystemService(NotificationManager::class.java)
+        runCatching { nm.notify(NOTE, notification(true)) }
+    }
+
+    // The service outlives the webview. Measure ReTunl's UID only.
+    private fun startTicker() {
+        val uid = Process.myUid()
+        var last = SystemClock.elapsedRealtime()
+        var down = TrafficStats.getUidRxBytes(uid)
+        var up = TrafficStats.getUidTxBytes(uid)
+        if (down < 0 || up < 0) return
+        ticker = work.scheduleWithFixedDelay({
+            val now = SystemClock.elapsedRealtime()
+            val rx = TrafficStats.getUidRxBytes(uid)
+            val tx = TrafficStats.getUidTxBytes(uid)
+            val dt = (now - last).coerceAtLeast(1)
+            fun rate(bytes: Long): String {
+                val kb = bytes.coerceAtLeast(0) * 1000.0 / dt / 1024
+                return if (kb >= 1024) "%.1f МБ/с".format(kb / 1024) else "%.0f КБ/с".format(kb)
+            }
+            speed = "↓ ${rate(rx - down)}   ↑ ${rate(tx - up)}"
+            last = now
+            down = rx
+            up = tx
+            refreshNote()
+        }, 3, 3, TimeUnit.SECONDS)
+    }
 
     override fun onCreate() {
         super.onCreate()
         Boxes.setup(applicationContext, "libbox-vpn")
         Boxes.vpnService = this
+        ContextCompat.registerReceiver(this, info, IntentFilter(ACTION_INFO), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -62,6 +122,8 @@ class RetunlVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(info)
+        ticker?.cancel(false)
         current?.let { VpnState.write(this, it, "failed", "Android остановил VPN-службу.") }
         server?.let { Boxes.close(it) }
         server = null
@@ -73,16 +135,23 @@ class RetunlVpnService : VpnService() {
     }
 
     private fun start(id: String) {
+        ticker?.cancel(false)
+        profile = ""
+        addresses = ""
+        speed = ""
         server?.let { Boxes.close(it) }
         server = null
         current = id
         try {
             val config = VpnState.config(this).readText()
+            controllerPort = JSONObject(config).optJSONObject("experimental")?.optJSONObject("clash_api")
+                ?.optString("external_controller")?.substringAfterLast(':')?.toIntOrNull() ?: 0
             val s = Libbox.newCommandServer(Boxes.Handler { later { stop(id, null) } }, Platform(applicationContext, this))
             server = s
             s.startOrReloadService(config, OverrideOptions())
             VpnState.write(this, id, "running")
             foreground(connected = true)
+            startTicker()
         } catch (e: Exception) {
             Log.e("ReTunl", "start failed", e)
             server?.let { Boxes.close(it) }
@@ -113,6 +182,8 @@ class RetunlVpnService : VpnService() {
     }
 
     private fun finish() {
+        ticker?.cancel(false)
+        ticker = null
         if (finished) {
             stopSelf()
             return
@@ -128,7 +199,7 @@ class RetunlVpnService : VpnService() {
         tun = null
     }
 
-    private fun foreground(connected: Boolean) {
+    private fun notification(connected: Boolean): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -145,15 +216,28 @@ class RetunlVpnService : VpnService() {
             this, 1, Intent(this, RetunlVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n: Notification = NotificationCompat.Builder(this, CHANNEL)
+        val detail = if (connected) listOf(speed, addresses).filter { it.isNotBlank() }.joinToString("\n") else ""
+        return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_retunl_vpn)
-            .setContentTitle(if (connected) "ReTunl подключён" else "ReTunl подключается…")
+            .setContentTitle(when {
+                !connected -> "ReTunl подключается…"
+                profile.isBlank() -> "ReTunl подключён"
+                else -> "ReTunl · $profile"
+            })
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(0, "Отключить", stop)
             .build()
+    }
+
+    private fun foreground(connected: Boolean) {
+        val n = notification(connected)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {

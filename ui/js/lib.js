@@ -122,9 +122,9 @@ export function logo() {
     s('rect', { x: 0.5, y: 0.5, width: 31, height: 31, rx: 7.5, fill: '#111820', stroke: 'rgba(226,232,238,.16)' }),
     road('M16 27V17.5', '#E2E8EE'),
     road('M16 17.5C16 12.6 9.4 12.2 9.4 6.1', '#E2E8EE'),
-    road('M16 17.5C16 12.6 22.6 12.2 22.6 6.1', '#F5A524'),
+    road('M16 17.5C16 12.6 22.6 12.2 22.6 6.1', 'var(--tunnel)'),
     s('circle', { cx: 9.4, cy: 6.1, r: 2.9, fill: '#E2E8EE' }),
-    s('circle', { cx: 22.6, cy: 6.1, r: 2.9, fill: '#F5A524' }));
+    s('circle', { cx: 22.6, cy: 6.1, r: 2.9, fill: 'var(--tunnel)' }));
 }
 
 // ---------- formatting ----------

@@ -10,7 +10,7 @@ use reqwest::Client;
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::{St, R};
 
@@ -22,6 +22,7 @@ static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    body: Option<String>,
     draft: bool,
     prerelease: bool,
     assets: Vec<Asset>,
@@ -94,17 +95,23 @@ fn current() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version")
 }
 
+#[derive(serde::Serialize)]
+pub struct UpdateInfo {
+    version: String,
+    notes: String,
+}
+
 #[tauri::command]
-pub async fn check_update(st: St<'_>) -> R<Option<String>> {
+pub async fn check_update(st: St<'_>) -> R<Option<UpdateInfo>> {
     let release = latest(&st.http).await?;
     let Some(v) = release.newer(&current())? else {
         return Ok(None);
     };
     release.asset(&v, suffix()?)?;
-    Ok(Some(v.to_string()))
+    Ok(Some(UpdateInfo { version: v.to_string(), notes: release.body.unwrap_or_default() }))
 }
 
-async fn download(http: &Client, release: &Release, asset: &Asset, dir: &Path) -> R<PathBuf> {
+async fn download(progress: impl Fn(u64), http: &Client, release: &Release, asset: &Asset, dir: &Path) -> R<PathBuf> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     let url = format!("{DOWNLOAD}/{}/{}", release.tag_name, asset.name);
@@ -117,6 +124,7 @@ async fn download(http: &Client, release: &Release, asset: &Asset, dir: &Path) -
         .map_err(|e| format!("Не удалось скачать обновление: {e}"))?;
     let mut hash = Sha256::new();
     let mut received = 0u64;
+    let mut last = 0;
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         received += chunk.len() as u64;
         if received > asset.size {
@@ -124,6 +132,11 @@ async fn download(http: &Client, release: &Release, asset: &Asset, dir: &Path) -
         }
         hash.update(&chunk);
         temp.write_all(&chunk).map_err(|e| e.to_string())?;
+        let percent = received * 100 / asset.size;
+        if percent != last {
+            last = percent;
+            progress(percent);
+        }
     }
     persist_verified(temp, asset, received, hash)
 }
@@ -244,7 +257,7 @@ pub async fn install_update(app: AppHandle, st: St<'_>, version: String) -> R<()
     }
     #[cfg(target_os = "android")]
     crate::util::blocking(tauri_plugin_retunl_vpn::allow_install_update).await??;
-    let path = download(&st.http, &release, asset, &staging(&app)?).await?;
+    let path = download(|p| { let _ = app.emit("update-progress", p); }, &st.http, &release, asset, &staging(&app)?).await?;
     #[cfg(desktop)]
     st.engine.stop().await;
     crate::util::blocking(move || launch(&path)).await??;
@@ -260,6 +273,7 @@ mod tests {
     fn release(tag: &str) -> Release {
         Release {
             tag_name: tag.into(),
+            body: None,
             draft: false,
             prerelease: false,
             assets: vec![],
@@ -330,7 +344,7 @@ mod tests {
         let v = r.newer(&Version::new(0, 0, 0)).unwrap().unwrap();
         let asset = r.asset(&v, "x64-setup.exe").unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let path = download(&http, &r, asset, dir.path()).await.unwrap();
+        let path = download(|_| {}, &http, &r, asset, dir.path()).await.unwrap();
         assert_eq!(fs::metadata(path).unwrap().len(), asset.size);
     }
 }

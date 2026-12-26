@@ -13,6 +13,7 @@ mod files;
 #[cfg_attr(target_os = "android", path = "icons_android.rs")]
 mod icons;
 mod paths;
+mod public_ip;
 mod icmp;
 mod probe;
 mod speed;
@@ -123,8 +124,7 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_retunl_vpn::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_barcode_scanner::init());
+        .plugin(tauri_plugin_fs::init());
 
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -144,6 +144,7 @@ pub fn run() {
             {
                 let tray = tray::build(&handle)?;
                 *util::locked(&state.tray) = Some(tray);
+                tray::monitor(handle.clone(), state.clone());
             }
 
             let h = handle.clone();
@@ -293,6 +294,7 @@ pub fn run() {
             api::system::open_data_dir,
             api::system::open_url,
             api::system::set_system_bars,
+            api::system::scan_qr,
             api::system::app_ready,
             api::system::quit_app,
             api::updates::check_update,

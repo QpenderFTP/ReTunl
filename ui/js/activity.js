@@ -1,12 +1,66 @@
 // Активность: live connections, which rule caught them and where they went.
 
 import {
-  h, setText, icon, invoke, seg, pageHead, popMenu, fmtBytes, fmtClock, toast, errorToast, plural,
+  h, setText, icon, invoke, seg, toggle, pageHead, popMenu, fmtBytes, fmtClock, toast, errorToast, plural,
 } from './lib.js';
 import {
   store, ST, emit, connBranch, appIcon, loadIcons, connect, profileByTag, isAndroid, appLabel, ensureProcIndex,
 } from './store.js';
+import { Detector } from './detection.js';
 import { openRuleEditor } from './rules.js';
+
+let detector;
+let logCursor;
+let suggestions = [];
+let inspecting = false;
+let panel;
+
+function monitor(on) {
+  detector = on ? new Detector() : null;
+  suggestions = [];
+  logCursor = null;
+  paintSuggestions();
+}
+
+function paintSuggestions() {
+  if (!panel) return;
+  panel.hidden = !detector;
+  if (!detector) return;
+  const signature = JSON.stringify(suggestions.map(x => [x.name, x.process]));
+  if (panel.dataset.list === signature) return;
+  panel.dataset.list = signature;
+  panel.replaceChildren(h('div.set-note',
+    'Пока открыта «Активность», ищем повторные ошибки и TCP-запросы без ответа напрямую. Это может быть сбой сервера. Выберите правило и подтвердите его сохранение.'));
+  for (const { name, process } of suggestions) {
+    const host = name.startsWith('app:') ? '' : name;
+    const label = process && procName({ process });
+    const dismiss = () => {
+      detector?.dismiss(name);
+      suggestions = suggestions.filter(x => x.name !== name);
+      paintSuggestions();
+    };
+    const suggest = (rule) => openRuleEditor({ ...rule, route: { kind: 'proxy' } }, { first: true, onSaved: dismiss });
+    panel.append(h('div.suggestion',
+      h('strong', [host, label].filter(Boolean).join(' · ')),
+      host && h('button.btn.small.primary', { onclick: () => suggest({ name: host, domains: ['full:' + host] }) }, 'Сайт через VPN'),
+      process && h('button.btn.small', { onclick: () => suggest({ name: label, apps: [process] }) }, 'Приложение через VPN'),
+      h('button.icon-btn.small', { title: 'Не предлагать', 'aria-label': 'Не предлагать', onclick: dismiss }, icon('close'))));
+  }
+}
+
+async function inspect() {
+  if (!detector || inspecting || paused || !store.conns) return;
+  inspecting = true;
+  const current = detector;
+  try {
+    const logs = await invoke('get_logs', { after: logCursor ?? 0 });
+    if (detector !== current || paused || !panel) return;
+    suggestions = detector.inspect(store.conns || [], logCursor === null ? [] : logs.lines);
+    logCursor = logs.last;
+    paintSuggestions();
+  } catch { /* the core may be restarting */ }
+  finally { inspecting = false; }
+}
 
 let paused = false;
 let query = '';
@@ -36,13 +90,19 @@ export const activity = {
       pauseBtn,
       h('button.btn', { onclick: closeAll, title: 'Программы переподключатся заново — уже по новым правилам' }, icon('close'), 'Закрыть все'),
     ] : [], 'Соединения программ прямо сейчас: куда идут и по какому правилу. Отсюда удобно создавать правила.'));
+    panel = h('div.suggestion-list', { hidden: true });
+    const enabled = toggle(!!detector, monitor, { 'aria-label': 'Подсказки VPN' });
+    root.append(h('section.panel.suggestion-panel',
+      h('label.suggestion-switch', enabled, 'Подсказки VPN', h('span.set-note', 'Эксперимент · только на этой вкладке')), panel));
     if (!running) {
+      monitor(!!detector);
       root.append(h('section.empty',
         h('h2.empty-title', 'Нет подключения'),
         h('p.empty-text', 'Подключитесь, и здесь появятся соединения всех программ.'),
         h('div.empty-actions', h('button.btn.primary', { onclick: connect }, icon('power'), 'Подключить'))));
       return;
     }
+    paintSuggestions();
     const search = h('input.input.search', {
       type: 'search', value: query, placeholder: 'Программа, сайт или правило', 'aria-label': 'Фильтр соединений',
       oninput: () => { query = search.value.trim().toLowerCase(); rebuild(); },
@@ -55,20 +115,21 @@ export const activity = {
         groupBy, (v) => { groupBy = v; store.navigate('activity', true); }, { label: 'Группировка' })));
     const head = groupBy === 'conn'
       ? ['Программа', 'Куда', 'Правило', 'Маршрут', 'Трафик', 'Время', '']
-      : ['Программа', 'Соединений', 'Куда чаще всего', 'Маршрут', 'Трафик', '', ''];
+      : ['Программа', 'Соединений', 'Куда чаще всего', 'Маршрут', 'Трафик', ''];
     tbody = h('tbody');
     empty = h('div.table-empty', { hidden: true });
     root.append(h('div.panel.table-wrap',
-      h('table.conn-table.' + groupBy,
+      h('table.conn-table.' + (groupBy === 'app' ? 'by-app' : 'conn'),
         h('colgroup', groupBy === 'conn'
           ? [h('col.c1'), h('col.c2'), h('col.c3'), h('col.c4'), h('col.c5'), h('col.c6'), h('col.c7')]
-          : [h('col.c1'), h('col.c2n'), h('col.c2'), h('col.c4'), h('col.c5'), h('col.c6'), h('col.c7')]),
+          : [h('col.c1'), h('col.c2n'), h('col.c2'), h('col.c4'), h('col.c5'), h('col.c7')]),
         h('thead', h('tr', head.map((t, i) => h('th' + (i === 4 || (groupBy === 'conn' && i === 5) || (groupBy === 'app' && i === 1) ? '.num' : ''), t)))),
         tbody),
       empty));
     rebuild();
   },
   onTraffic() {
+    if (tbody) inspect();
     if (tbody && (!paused || !rows.size && store.conns?.length)) update();
   },
   onIcons() {
@@ -85,7 +146,8 @@ export const activity = {
   },
   leave() {
     rows.clear();
-    tbody = empty = pauseBtn = null;
+    tbody = empty = pauseBtn = panel = null;
+    monitor(!!detector);
   },
 };
 
@@ -206,10 +268,10 @@ function appItems(list) {
       h('td.c-dest.c-hosts'),
       h('td.c-route'),
       h('td.num.c-traffic'),
-      h('td'),
       h('td.c-act',
-        h('button.icon-btn.small', { title: 'Создать правило для программы', 'aria-label': 'Создать правило для программы', onclick: () => ruleFor(g.sample, 'app') }, icon('plus')))),
+        (g.sample.process || g.sample.path) && h('button.icon-btn.small', { title: 'Создать правило для программы', 'aria-label': 'Создать правило для программы', onclick: () => ruleFor(g.sample, 'app') }, icon('plus')))),
     fill: (tr) => {
+      tr.cells[0].dataset.count = String(g.n);
       setText(tr.cells[1], String(g.n));
       const top = [...g.hosts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
       setText(tr.cells[2], top.join(', '));
@@ -219,7 +281,7 @@ function appItems(list) {
       const cell = tr.cells[3];
       if (cell.dataset.routes !== signature) {
         cell.dataset.routes = signature;
-        cell.replaceChildren(...routes.map(key => routeChipFor(g.routes.get(key))));
+        cell.replaceChildren(h('div.app-routes', routes.map(key => routeChipFor(g.routes.get(key)))));
       }
       setText(tr.cells[4], `${fmtBytes(g.up)} / ${fmtBytes(g.down)}`);
     },
