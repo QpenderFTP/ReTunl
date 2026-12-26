@@ -7,6 +7,7 @@ import {
   store, S, ST, act, refresh, downloadCore, copyText, isOn, paintCoreBar, importFile, isMac, isAndroid, osName, here,
 } from './store.js';
 import { exportDialog } from './transfer.js';
+import { showGuide } from './guide.js';
 import { updateControl } from './updates.js';
 
 const coreBars = { official: null, extended: null };
@@ -87,9 +88,21 @@ function getTheme() {
 
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 
-export function applyTheme(t = getTheme()) {
+const materialKeys = ['seed', 'day', 'night', 'background', 'surface', 'sunken', 'darkBackground', 'darkSurface', 'darkRaised'];
+async function loadMaterialColors() {
+  const colors = await invoke('system_palette').catch(() => ({}));
+  const style = document.documentElement.style;
+  for (const key of materialKeys) {
+    const value = colors[key];
+    if (/^#[0-9a-f]{6}$/i.test(value)) style.setProperty('--material-' + key, value);
+    else style.removeProperty('--material-' + key);
+  }
+}
+
+export function applyTheme(t = getTheme(), selected = palette()) {
   const root = document.documentElement;
-  root.dataset.palette = palette();
+  root.dataset.palette = selected;
+  if (selected === 'material' && store.view) loadMaterialColors();
   if (t === 'light' || t === 'dark') root.dataset.theme = t;
   else delete root.dataset.theme;
   // Android draws its status bar over the page: icons to match the theme
@@ -99,6 +112,21 @@ export function applyTheme(t = getTheme()) {
   }
 }
 systemDark.addEventListener('change', () => applyTheme());
+window.addEventListener('focus', () => {
+  if (store.view && palette() === 'material') loadMaterialColors();
+});
+
+function addTile(event) {
+  return busy(event.currentTarget, async () => {
+    const result = await invoke('add_vpn_tile').catch(() => 'manual');
+    if (result === 'added') toast('Плитка ReTunl VPN добавлена.');
+    else if (result === 'present') toast('Плитка уже есть в быстрых настройках.');
+    else if (result !== 'cancelled') dialog({
+      title: 'Добавление плитки',
+      body: h('p.dlg-text', 'Дважды потяните шторку вниз. Нажмите на карандаш или «Изменить», затем перетащите ReTunl VPN в активные плитки.'),
+    });
+  });
+}
 
 export const settingsPage = {
   id: 'settings',
@@ -115,11 +143,14 @@ export const settingsPage = {
         try { localStorage.setItem('theme', t); } catch { /* private mode */ }
         applyTheme(t);
       }, { label: 'Оформление' })),
-      setRow('Тема', 'Цвет фона, кнопок, маршрутов и графиков', seg([
+      setRow('Тема', isAndroid()
+        ? 'Material You использует цвета Android 12 и новее. Чтобы следовать светлой и тёмной теме системы, выберите «Как в Android».'
+        : 'Material You подбирает цвета по системному акценту, если он доступен.', seg([
         { value: 'steel', label: 'Сталь' }, { value: 'pine', label: 'Хвоя' }, { value: 'graphite', label: 'Графит' },
+        { value: 'material', label: 'Material You' },
       ], palette(), (value) => {
         try { localStorage.setItem('palette', value); } catch { /* private mode */ }
-        document.documentElement.dataset.palette = value;
+        applyTheme(getTheme(), value);
       }, { label: 'Тема', cls: 'palette' })),
     ]));
 
@@ -139,6 +170,8 @@ export const settingsPage = {
     // Android: always the system VPN, no tray, no autostart, the core is built in
     if (phone) {
       root.append(section('Подключение', [
+        setRow('Плитка ReTunl VPN', 'Один раз разрешите VPN в ReTunl. Затем плитка включает и выключает VPN без открытия приложения и показывает имя профиля.',
+          h('button.btn.small', { onclick: addTile }, icon('plus'), 'Добавить плитку')),
         setRow('Подключаться при запуске ReTunl', null, toggle(set.connect_on_launch, (on) => patch({ connect_on_launch: on }), { id: 'set-col' }), 'set-col'),
       ], 'ReTunl работает как VPN Android: весь трафик телефона проходит через него, а правила решают, что идёт через сервер.'));
     } else root.append(section('Подключение', [
@@ -252,6 +285,8 @@ export const settingsPage = {
     ]));
 
     root.append(section('Программа', [
+      setRow('Знакомство с ReTunl', 'Серверы, подключение и маршруты за три шага.',
+        h('button.btn.small', { onclick: showGuide }, icon('list'), 'Пройти обучение')),
       setRow(phone ? 'Публичные IP в уведомлении' : 'Публичные IP в трее',
         'При подключении ReTunl проверит IP напрямую и через выбранный VPN на 1.1.1.1 (Cloudflare). Вход — ваш внешний IP до VPN, выход — IP через VPN. Изменение перезапустит подключение.',
         toggle(set.tray_ips, on => patch({ tray_ips: on }), { id: 'set-tray-ips' }), 'set-tray-ips'),

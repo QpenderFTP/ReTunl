@@ -28,6 +28,9 @@ pub const NEED_ADMIN: &str = "need_admin";
 /// Error text beginning "Cisco Secure Client is not logged in": then `:<server id>`.
 /// The UI asks for the password and connects again.
 pub const CISCO_LOGIN: &str = "cisco_login";
+#[cfg(target_os = "android")]
+mod tile;
+
 const LOG_CAPACITY: usize = 4000;
 /// The macOS core log file is emptied once it grows past this.
 const LOG_FILE_LIMIT: u64 = 8 << 20;
@@ -483,6 +486,12 @@ impl Engine {
         };
         let Prepared { core, kind, config, mut warnings, ip_probe } = self.prepare_config(&data, &paths, &http, &opts).await?;
 
+        self.set_step("Проверяю конфигурацию…");
+        let (exe, file, dir) = (core.clone(), config.clone(), paths.run_dir());
+        blocking(move || check_config(&exe, &file, &dir))
+            .await?
+            .map_err(|line| format!("sing-box не принял конфигурацию: {}", humanize(&line)))?;
+
         // WireSock first: it picks the network adapter before ReTunl's own is up
         if let Some(plan) = wiresock_plan {
             warnings.extend(self.start_wiresock(plan, &core, &paths, &data.settings).await?);
@@ -504,7 +513,7 @@ impl Engine {
             secret: secret.clone(),
             signatures: session.signatures.clone(),
             status: st.clone(),
-        });
+        })?;
         #[cfg(target_os = "android")]
         let profile = st.profile.clone().unwrap_or_default();
         #[cfg(target_os = "android")]
@@ -532,7 +541,7 @@ impl Engine {
     }
 
     /// Build the sing-box config, download the lists it names, write it down
-    /// and let the core check it.
+    /// for the platform to check and start.
     async fn prepare_config(&self, data: &AppData, paths: &Paths, http: &reqwest::Client, opts: &BuildOptions) -> Result<Prepared, String> {
         let mut built = singbox::build(data, opts).map_err(|e| e.0)?;
         let kind = built.core;
@@ -591,11 +600,6 @@ impl Engine {
         let json = serde_json::to_vec_pretty(&built.config).map_err(|e| e.to_string())?;
         std::fs::write(&config, json).map_err(|e| format!("Не удалось записать конфигурацию: {e}"))?;
 
-        self.set_step("Проверяю конфигурацию…");
-        let (exe, file, dir) = (core.clone(), config.clone(), paths.run_dir());
-        blocking(move || check_config(&exe, &file, &dir))
-            .await?
-            .map_err(|line| format!("sing-box не принял конфигурацию: {}", humanize(&line)))?;
         Ok(Prepared { core, kind, config, warnings, ip_probe })
     }
 
@@ -669,12 +673,7 @@ impl Engine {
             });
         }
 
-        let signatures = data
-            .rules
-            .iter()
-            .filter(|r| r.enabled)
-            .map(|r| (r.name.clone(), singbox::rule_signatures(r)))
-            .collect();
+        let signatures = rule_signatures(data);
         let session = Arc::new(Session {
             id: self.next_id.fetch_add(1, Ordering::SeqCst),
             #[cfg(desktop)]
@@ -753,16 +752,19 @@ impl Engine {
     /// the connection that is still up.
     #[cfg(target_os = "android")]
     pub fn adopt_running(self: &Arc<Self>, paths: &Paths) {
+        // The UI can have survived a stop/start from Quick Settings. A fresh
+        // controller secret distinguishes it even when the port is reused.
+        let Ok(_operation) = self.op.try_lock() else { return };
+        if !sys::main_running() { return; }
         let file = paths.run_dir().join("session.json");
-        if !sys::main_running() {
-            let _ = std::fs::remove_file(&file);
-            return;
-        }
         let Some(saved) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Saved>(&b).ok()) else {
             // nothing to talk to: stop it rather than leave it unmanaged
             let _ = sys::Proc::new(sys::MAIN).kill();
             return;
         };
+        if self.lock().session.as_ref().is_some_and(|s| s.clash.same_session(&saved.secret)) {
+            return;
+        }
         let session = Arc::new(Session {
             id: self.next_id.fetch_add(1, Ordering::SeqCst),
             #[cfg(desktop)]
@@ -1101,6 +1103,12 @@ fn has_reject(config: &Value) -> bool {
     })
 }
 
+fn rule_signatures(data: &AppData) -> Vec<(String, Vec<String>)> {
+    data.rules.iter().filter(|r| r.enabled)
+        .map(|r| (r.name.clone(), singbox::rule_signatures(r)))
+        .collect()
+}
+
 fn describe_route(data: &AppData) -> Option<String> {
     let name = |id: &str| data.profile(id).map(|p| p.name.clone());
     match &data.settings.final_route {
@@ -1133,10 +1141,13 @@ struct Saved {
 }
 
 #[cfg(target_os = "android")]
-fn save_session(paths: &Paths, saved: Saved) {
-    if let Ok(b) = serde_json::to_vec(&saved) {
-        let _ = std::fs::write(paths.run_dir().join("session.json"), b);
-    }
+fn save_session(paths: &Paths, saved: Saved) -> Result<(), String> {
+    let dir = paths.run_dir();
+    let bytes = serde_json::to_vec(&saved).map_err(|e| e.to_string())?;
+    let tmp = dir.join("session.json.tmp");
+    std::fs::write(&tmp, bytes)
+        .and_then(|_| std::fs::rename(tmp, dir.join("session.json")))
+        .map_err(|e| format!("Не удалось сохранить сеанс VPN: {e}"))
 }
 
 /// sing-box's own check of the config; the last error line if it fails.

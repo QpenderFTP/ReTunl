@@ -15,6 +15,17 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application>
+        <service
+            android:name="app.retunl.vpn.VpnTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_retunl_vpn"
+            android:label="ReTunl VPN"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
         <!-- its own process: closing ReTunl, or Android ending the app's process, keeps the VPN on -->
         <service
             android:name="app.retunl.vpn.RetunlVpnService"

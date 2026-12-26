@@ -6,6 +6,7 @@ import {
 import {
   store, ST, emit, connBranch, appIcon, loadIcons, connect, profileByTag, isAndroid, appLabel, ensureProcIndex,
 } from './store.js';
+import { groupConnections } from './connections.js';
 import { Detector } from './detection.js';
 import { openRuleEditor } from './rules.js';
 
@@ -66,6 +67,7 @@ let paused = false;
 let query = '';
 let routeFilter = 'all';
 let groupBy = 'conn';
+const expanded = new Set();
 let rows = new Map();
 let tbody = null;
 let empty = null;
@@ -95,6 +97,7 @@ export const activity = {
     root.append(h('section.panel.suggestion-panel',
       h('label.suggestion-switch', enabled, 'Подсказки VPN', h('span.set-note', 'Эксперимент · только на этой вкладке')), panel));
     if (!running) {
+      expanded.clear();
       monitor(!!detector);
       root.append(h('section.empty',
         h('h2.empty-title', 'Нет подключения'),
@@ -192,7 +195,7 @@ const since = (iso) => {
 
 function update() {
   const list = (store.conns || []).filter(matches);
-  const view = groupBy === 'conn' ? list.sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0)).map(connItem) : appItems(list);
+  const view = appItems(list);
   const seen = new Set();
   let prev = null;
   for (const item of view) {
@@ -220,62 +223,66 @@ function update() {
   if (isAndroid() && !store.procIndex) ensureProcIndex().then(() => { if (store.page === 'activity') emit('icons'); });
 }
 
-function connItem(c) {
+function connItem(c, nested = false) {
+  const compact = groupBy === 'app';
   return {
-    key: c.id,
-    build: () => h('tr',
-      h('td.c-app', iconFor(c), h('span.c-proc', { title: c.path || '', data: { pkg: c.process || '' } }, procName(c) || 'система')),
-      h('td.c-dest', h('div.cell-flex',
+    key: (nested ? 'child:' : 'conn:') + c.id,
+    build: () => h(nested ? 'tr.conn-child' : 'tr',
+      !nested && h('td.c-app', iconFor(c), h('span.c-proc', { title: c.path || '', data: { pkg: c.process || '' } }, procName(c) || 'система')),
+      h('td.c-dest', { colspan: nested ? 2 : 1 }, h('div.cell-flex',
         h('span.c-host', { title: c.ip ? `${c.host || c.ip} (${c.ip})` : c.host }, c.host || c.ip),
         h('span.c-port', ':' + c.port), h('span.c-net', c.network))),
       h('td.c-rule', { title: c.rule }, c.rule),
       h('td.c-route', routeChipFor(c)),
       h('td.num.c-traffic'),
-      h('td.num.c-time'),
+      !compact && h('td.num.c-time'),
       h('td.c-act',
         h('button.icon-btn.small', { title: 'Создать правило', 'aria-label': 'Создать правило', onclick: (e) => ruleMenu(e.currentTarget, c) }, icon('plus')),
         h('button.icon-btn.small', { title: 'Закрыть соединение', 'aria-label': 'Закрыть соединение', onclick: () => closeOne(c.id) }, icon('close')))),
     fill: (tr) => {
-      setText(tr.cells[4], `${fmtBytes(c.up)} / ${fmtBytes(c.down)}`);
-      setText(tr.cells[5], fmtClock(since(c.start)));
+      const traffic = tr.cells[nested ? 3 : 4];
+      setText(traffic, `${fmtBytes(c.up)} / ${fmtBytes(c.down)}`);
+      if (!compact) setText(traffic.nextElementSibling, fmtClock(since(c.start)));
     },
   };
 }
 
-function appItems(list) {
-  const map = new Map();
-  for (const c of list) {
-    const key = (c.path || c.process || 'система').toLowerCase();
-    let g = map.get(key);
-    if (!g) {
-      g = { key: 'app:' + key, sample: c, n: 0, up: 0, down: 0, hosts: new Map(), routes: new Map() };
-      map.set(key, g);
-    }
-    g.n++;
-    g.up += c.up;
-    g.down += c.down;
-    const host = c.host || c.ip;
-    g.hosts.set(host, (g.hosts.get(host) || 0) + 1);
-    const rk = connBranch(c) === 'direct' ? 'direct' : c.outbound;
-    if (!g.routes.has(rk)) g.routes.set(rk, c);
-  }
-  const groups = [...map.values()].sort((a, b) => (b.up + b.down) - (a.up + a.down));
-  return groups.map((g) => ({
-    key: g.key,
-    build: () => h('tr',
-      h('td.c-app', iconFor(g.sample), h('span.c-proc', { title: g.sample.path || '', data: { pkg: g.sample.process || '' } }, procName(g.sample) || 'система')),
-      h('td.num.c-count'),
+function toggleGroup(key) {
+  if (!expanded.delete(key)) expanded.add(key);
+  update();
+}
+
+function groupItem(g, byApp) {
+  const { key, sample } = g;
+  const count = g.connections.length;
+  return {
+    key,
+    build: () => h('tr.conn-group', { onclick: e => {
+      if (!e.target.closest('.c-act')) toggleGroup(key);
+    } },
+      h('td.c-app', h('button.group-toggle', { type: 'button' },
+        icon('chevron'), iconFor(sample),
+        h('span.c-proc', { title: sample.path || '', data: { pkg: sample.process || '' } }, procName(sample) || 'система'),
+        h('span.group-count'))),
+      byApp && h('td.num.c-count'),
       h('td.c-dest.c-hosts'),
+      !byApp && h('td.c-count'),
       h('td.c-route'),
       h('td.num.c-traffic'),
+      !byApp && h('td.c-time'),
       h('td.c-act',
-        (g.sample.process || g.sample.path) && h('button.icon-btn.small', { title: 'Создать правило для программы', 'aria-label': 'Создать правило для программы', onclick: () => ruleFor(g.sample, 'app') }, icon('plus')))),
+        (sample.process || sample.path) && h('button.icon-btn.small', { title: 'Создать правило для программы', 'aria-label': 'Создать правило для программы', onclick: () => ruleFor(sample, 'app') }, icon('plus')))),
     fill: (tr) => {
-      tr.cells[0].dataset.count = String(g.n);
-      setText(tr.cells[1], String(g.n));
+      const btn = tr.cells[0].firstChild;
+      const label = plural(count, 'соединение', 'соединения', 'соединений');
+      btn.setAttribute('aria-expanded', String(expanded.has(key)));
+      btn.title = (expanded.has(key) ? 'Свернуть' : 'Развернуть') + ' · ' + label;
+      setText(btn.lastChild, String(count));
+      setText(tr.cells[byApp ? 1 : 2], byApp ? String(count) : label);
       const top = [...g.hosts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
-      setText(tr.cells[2], top.join(', '));
-      tr.cells[2].title = top.join('\n');
+      const hosts = tr.cells[byApp ? 2 : 1];
+      setText(hosts, top.join(', '));
+      hosts.title = top.join('\n');
       const routes = [...g.routes.keys()].sort();
       const signature = JSON.stringify(routes);
       const cell = tr.cells[3];
@@ -285,7 +292,21 @@ function appItems(list) {
       }
       setText(tr.cells[4], `${fmtBytes(g.up)} / ${fmtBytes(g.down)}`);
     },
-  }));
+  };
+}
+
+function appItems(list) {
+  const byApp = groupBy === 'app';
+  const items = [];
+  for (const g of groupConnections(list, byApp, connBranch)) {
+    if (!byApp && g.connections.length === 1) {
+      items.push(connItem(g.sample));
+      continue;
+    }
+    items.push(groupItem(g, byApp));
+    if (expanded.has(g.key)) for (const c of g.connections) items.push(connItem(c, true));
+  }
+  return items;
 }
 
 function rootDomain(host) {
@@ -316,12 +337,8 @@ function ruleMenu(anchor, c) {
 async function closeOne(id) {
   try {
     await invoke('close_connection', { id });
-    const tr = rows.get(id);
-    if (tr) {
-      tr.remove();
-      rows.delete(id);
-    }
     store.conns = (store.conns || []).filter((c) => c.id !== id);
+    if (tbody) update();
   } catch (e) {
     errorToast(e);
   }
@@ -331,6 +348,8 @@ async function closeAll() {
   try {
     const n = (store.conns || []).length;
     await invoke('close_all_connections');
+    store.conns = [];
+    if (tbody) update();
     toast(n ? `Закрыто: ${plural(n, 'соединение', 'соединения', 'соединений')}` : 'Соединения закрыты');
   } catch (e) {
     errorToast(e);

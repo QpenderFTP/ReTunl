@@ -34,12 +34,17 @@ import java.util.concurrent.Executors
 class RetunlVpnService : VpnService() {
     companion object {
         const val ACTION_INFO = "app.retunl.vpn.INFO"
+        const val ACTION_TILE_START = "app.retunl.vpn.TILE_START"
         const val ACTION_START = "app.retunl.vpn.START"
         const val ACTION_STOP = "app.retunl.vpn.STOP"
         const val EXTRA_ID = "id"
         private const val CHANNEL = "vpn"
         private const val NOTE = 1
     }
+
+    // These entry points only prepare data; they never initialize an Activity.
+    private external fun prepareTile(dataDir: String): String
+    private external fun tileAddresses(): String
 
     @Volatile var tun: ParcelFileDescriptor? = null
     private val work = Executors.newSingleThreadScheduledExecutor()
@@ -57,7 +62,11 @@ class RetunlVpnService : VpnService() {
         override fun onReceive(context: Context, intent: Intent) {
             later {
                 if (server != null && controllerPort == intent.getIntExtra("port", -1)) {
-                    profile = intent.getStringExtra("profile").orEmpty().take(80)
+                    val name = intent.getStringExtra("profile").orEmpty().take(80)
+                    if (profile != name) {
+                        profile = name
+                        current?.let { VpnState.write(this@RetunlVpnService, it, "running", profile = name) }
+                    }
                     addresses = intent.getStringExtra("addresses").orEmpty()
                     refreshNote()
                 }
@@ -105,6 +114,13 @@ class RetunlVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getStringExtra(EXTRA_ID)
         when (intent?.action) {
+            ACTION_TILE_START -> {
+                if (!finished) return START_NOT_STICKY
+                finished = false
+                foreground(connected = false)
+                VpnState.write(this, "main", "starting")
+                work.execute { start("main", fromTile = true) }
+            }
             ACTION_START -> {
                 // started with startForegroundService: in the foreground right away
                 finished = false
@@ -134,7 +150,7 @@ class RetunlVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun start(id: String) {
+    private fun start(id: String, fromTile: Boolean = false) {
         ticker?.cancel(false)
         profile = ""
         addresses = ""
@@ -143,21 +159,48 @@ class RetunlVpnService : VpnService() {
         server = null
         current = id
         try {
-            val config = VpnState.config(this).readText()
+            val prepared = if (fromTile) {
+                check(VpnService.prepare(this) == null) { "Нет разрешения на VPN" }
+                System.loadLibrary("retunl_lib")
+                JSONObject(prepareTile(dataDir.absolutePath)).also {
+                    check(!it.has("error")) { it.getString("error") }
+                    profile = it.getString("profile").take(80)
+                }
+            } else null
+            val config = prepared?.getString("config") ?: VpnState.config(this).readText()
+            if (fromTile) Libbox.checkConfig(config)
             controllerPort = JSONObject(config).optJSONObject("experimental")?.optJSONObject("clash_api")
                 ?.optString("external_controller")?.substringAfterLast(':')?.toIntOrNull() ?: 0
             val s = Libbox.newCommandServer(Boxes.Handler { later { stop(id, null) } }, Platform(applicationContext, this))
             server = s
             s.startOrReloadService(config, OverrideOptions())
-            VpnState.write(this, id, "running")
+            VpnState.write(this, id, "running", profile = profile)
             foreground(connected = true)
             startTicker()
-        } catch (e: Exception) {
+            if (prepared?.optBoolean("probe") == true) {
+                Thread({
+                    val measured = runCatching { tileAddresses() }.getOrNull() ?: return@Thread
+                    later {
+                        if (server === s) {
+                            addresses = measured
+                            refreshNote()
+                        }
+                    }
+                }, "ReTunl-IP").start()
+            }
+        } catch (e: Throwable) {
+            if (e !is Exception && e !is LinkageError) throw e
             Log.e("ReTunl", "start failed", e)
             server?.let { Boxes.close(it) }
             server = null
             current = null
-            VpnState.write(this, id, "failed", Boxes.message(e))
+            val reason = if (e is Exception) Boxes.message(e) else "Не удалось загрузить библиотеку ReTunl"
+            VpnState.write(this, id, "failed", reason)
+            if (fromTile) {
+                android.os.Handler(mainLooper).post {
+                    android.widget.Toast.makeText(this, reason.take(140), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             finish()
         }
     }

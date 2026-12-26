@@ -132,6 +132,18 @@ pub fn install_update(path: &str) -> Result<(), String> {
     call::<Value>("installUpdate", json!({ "path": path })).map(|_| ())
 }
 
+pub fn system_palette() -> Result<HashMap<String, String>, String> {
+    call("systemPalette", json!({}))
+}
+
+pub fn add_vpn_tile() -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Response {
+        result: String,
+    }
+    call::<Response>("addVpnTile", json!({})).map(|r| r.result)
+}
+
 pub fn scan_qr() -> Result<Option<String>, String> {
     #[derive(Deserialize)]
     struct Scan { content: Option<String> }

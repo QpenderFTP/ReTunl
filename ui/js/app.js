@@ -14,6 +14,7 @@ import { myServers, loadHosts } from './hosts.js';
 import { rules } from './rules.js';
 import { activity } from './activity.js';
 import { logs } from './logs.js';
+import { firstLaunch, showGuide } from './guide.js';
 import { settingsPage, applyTheme } from './settings.js';
 import { checkUpdate, installUpdate } from './updates.js';
 
@@ -278,6 +279,7 @@ async function init() {
   // the fork is drawn for the width: redraw when a phone turns or a window narrows
   phone.addEventListener('change', () => renderPage(true));
   loadHosts().then(updateCounts).catch(() => { /* shown when the page opens */ });
+  const welcome = firstLaunch();
   let saved = 'overview';
   try { saved = localStorage.getItem('page') || 'overview'; } catch { /* storage off */ }
   if (!D().profiles.length) saved = 'overview';
@@ -299,9 +301,13 @@ async function init() {
   listen('core-progress', (p) => { store.coreProgress = p; emit('core'); });
   listen('subscriptions-updating', (id) => { store.subUpdating.add(id); emit('data'); });
   listen('data-changed', () => { store.subUpdating.clear(); refresh(); });
+  if (isAndroid()) window.addEventListener('retunl-vpn-running', () => {
+    if (!document.hidden) refresh().then(poll).catch(() => {});
+  });
   document.addEventListener('visibilitychange', () => {
     syncTicks();
     if (!document.hidden) {
+      applyTheme();
       refresh().then(poll).catch(() => {});
       if (store.page === 'logs') logs.tick();
     }
@@ -310,7 +316,10 @@ async function init() {
   if (update) {
     navigate('settings');
     installUpdate(update);
-  } else checkUpdate();
+  } else {
+    if (welcome) await showGuide();
+    checkUpdate();
+  }
   setInterval(checkUpdate, 12 * 60 * 60 * 1000);
 }
 

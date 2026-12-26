@@ -294,6 +294,8 @@ pub fn run() {
             api::system::open_data_dir,
             api::system::open_url,
             api::system::set_system_bars,
+            api::system::system_palette,
+            api::system::add_vpn_tile,
             api::system::scan_qr,
             api::system::app_ready,
             api::system::quit_app,

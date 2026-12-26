@@ -69,8 +69,10 @@ pub struct View {
     cisco: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_state(st: St<'_>) -> View {
+    #[cfg(target_os = "android")]
+    st.engine.adopt_running(&st.paths);
     let mut data = st.snapshot();
     // The UI shows the effective transport. Keep the stored preference optional
     // so a subscription can change transport parameters on its next refresh.

@@ -163,6 +163,32 @@ pub fn open_url(url: String) -> R<()> {
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn system_palette() -> R<HashMap<String, String>> {
+    #[cfg(target_os = "android")]
+    return tauri_plugin_retunl_vpn::system_palette();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor;
+        let (mut argb, mut opaque) = (0, 0);
+        // Both out-pointers remain valid for this synchronous call.
+        if unsafe { DwmGetColorizationColor(&mut argb, &mut opaque) } >= 0 {
+            let seed = format!("#{:06x}", argb & 0x00ff_ffff);
+            return Ok(HashMap::from([("seed".into(), seed)]));
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok(HashMap::new())
+}
+
+#[tauri::command(async)]
+pub fn add_vpn_tile() -> R<String> {
+    #[cfg(target_os = "android")]
+    return tauri_plugin_retunl_vpn::add_vpn_tile();
+    #[cfg(not(target_os = "android"))]
+    Err("Плитки доступны только на Android.".into())
+}
+
 /// Android: status and navigation bar icons dark on a light theme, light on a dark one.
 #[tauri::command(async)]
 pub fn set_system_bars(dark: bool) -> R<()> {

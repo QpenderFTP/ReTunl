@@ -2,7 +2,11 @@ package app.retunl.vpn
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import androidx.appcompat.app.AppCompatActivity
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -101,12 +105,54 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         Boxes.setup(activity.applicationContext)
     }
 
-    /**
-     * Android's «Назад»: the page closes a dialog or a menu, or goes to Обзор
-     * (window.retunlBack returns "done"); otherwise ReTunl goes to the background
-     * like Home. Finishing the activity would end the UI process.
-     */
+    // A tile start can happen while the webview is already visible.
+    private var runningReceiver: BroadcastReceiver? = null
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        runningReceiver?.let { activity.unregisterReceiver(it) }
+        runningReceiver = null
+        super.onDestroy(activity)
+    }
+
+    @Command
+    fun addVpnTile(invoke: Invoke) {
+        activity.runOnUiThread {
+            VpnTileService.requestAdd(activity) { result ->
+                invoke.resolve(JSObject().apply { put("result", result) })
+            }
+        }
+    }
+
+    @Command
+    fun systemPalette(invoke: Invoke) {
+        val colors = JSObject()
+        if (Build.VERSION.SDK_INT >= 31) {
+            fun color(key: String, id: Int) {
+                colors.put(key, "#%06x".format(activity.getColor(id) and 0xffffff))
+            }
+            color("day", android.R.color.system_accent1_600)
+            color("night", android.R.color.system_accent1_200)
+            color("background", android.R.color.system_neutral1_50)
+            color("surface", android.R.color.system_neutral1_10)
+            color("sunken", android.R.color.system_neutral2_100)
+            color("darkBackground", android.R.color.system_neutral1_900)
+            color("darkSurface", android.R.color.system_neutral1_800)
+            color("darkRaised", android.R.color.system_neutral2_700)
+        }
+        invoke.resolve(colors)
+    }
+
     override fun load(webView: WebView) {
+        runningReceiver?.let { activity.unregisterReceiver(it) }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (VpnState.read(context)?.state == "running") {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('retunl-vpn-running'))", null)
+                }
+            }
+        }
+        ContextCompat.registerReceiver(activity, receiver, IntentFilter(VpnTileService.CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        runningReceiver = receiver
         val owner = activity as? ComponentActivity ?: return
         owner.runOnUiThread {
             owner.onBackPressedDispatcher.addCallback(owner, object : OnBackPressedCallback(true) {

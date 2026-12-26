@@ -33,6 +33,11 @@ pub struct Clash {
 }
 
 impl Clash {
+    #[cfg(target_os = "android")]
+    pub fn same_session(&self, secret: &str) -> bool {
+        self.secret == secret
+    }
+
     pub fn new(port: u16, secret: &str) -> Clash {
         let http = reqwest::Client::builder()
             .no_proxy()

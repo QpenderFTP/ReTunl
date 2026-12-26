@@ -98,7 +98,7 @@ pub struct Launch {
 }
 
 /// sing-box writes its log to a file the engine reads as it grows.
-fn with_log_file(cfg: &Path, log: &Path) -> Result<String, String> {
+pub(crate) fn with_log_file(cfg: &Path, log: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(cfg).map_err(|e| format!("Не удалось прочитать конфигурацию: {e}"))?;
     let mut v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     v["log"]["output"] = serde_json::Value::from(log.to_string_lossy().into_owned());
