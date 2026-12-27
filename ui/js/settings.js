@@ -7,6 +7,7 @@ import {
   store, S, ST, act, refresh, downloadCore, copyText, isOn, paintCoreBar, importFile, isMac, isAndroid, osName, here,
 } from './store.js';
 import { exportDialog } from './transfer.js';
+import { editLayout, compactMode } from './layout.js';
 import { showGuide } from './guide.js';
 import { updateControl } from './updates.js';
 
@@ -82,6 +83,33 @@ function palette() {
   try { return localStorage.getItem('palette') || 'steel'; } catch { return 'steel'; }
 }
 
+function customColor() {
+  try {
+    const value = localStorage.getItem('accent');
+    if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+  } catch { /* use default */ }
+  return '#456eae';
+}
+
+function accentPicker() {
+  const value = customColor();
+  const swatch = h('input.accent-swatch', { type: 'color', value, 'aria-label': 'Выбрать цвет' });
+  const hex = h('input.input.accent-code', { value, maxLength: 7, 'aria-label': 'Цвет HEX', spellcheck: false });
+  const update = color => {
+    if (!/^#[a-f0-9]{6}$/i.test(color)) { hex.value = customColor(); toast('Введите цвет в формате #456eae'); return; }
+    swatch.value = hex.value = color;
+    try {
+      localStorage.setItem('accent', color);
+      localStorage.setItem('palette', 'custom');
+    } catch { /* current session only */ }
+    applyTheme(getTheme(), 'custom');
+    document.querySelector('.palette [data-v="custom"]')?.click();
+  };
+  swatch.onchange = () => update(swatch.value);
+  hex.onchange = () => update(hex.value.trim());
+  return h('div.accent-control', swatch, hex);
+}
+
 function getTheme() {
   try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; }
 }
@@ -102,6 +130,9 @@ async function loadMaterialColors() {
 export function applyTheme(t = getTheme(), selected = palette()) {
   const root = document.documentElement;
   root.dataset.palette = selected;
+  root.style.setProperty('--custom-seed', customColor());
+  root.toggleAttribute('data-oled', t === 'oled');
+  if (t === 'oled') t = 'dark';
   if (selected === 'material' && store.view) loadMaterialColors();
   if (t === 'light' || t === 'dark') root.dataset.theme = t;
   else delete root.dataset.theme;
@@ -139,19 +170,23 @@ export const settingsPage = {
     root.append(pageHead('Настройки', [], running ? 'Изменение сетевых параметров перезапустит подключение.' : null));
 
     root.append(section('Оформление', [
-      setRow('Режим', null, seg([{ value: 'system', label: `Как в ${osName()}` }, { value: 'light', label: 'Светлое' }, { value: 'dark', label: 'Тёмное' }], getTheme(), (t) => {
+      setRow('Режим', null, seg([{ value: 'system', label: `Как в ${osName()}` }, { value: 'light', label: 'Светлое' }, { value: 'dark', label: 'Тёмное' }, { value: 'oled', label: 'OLED' }], getTheme(), (t) => {
         try { localStorage.setItem('theme', t); } catch { /* private mode */ }
         applyTheme(t);
-      }, { label: 'Оформление' })),
+      }, { label: 'Оформление', cls: 'theme-modes' })),
       setRow('Тема', isAndroid()
         ? 'Material You использует цвета Android 12 и новее. Чтобы следовать светлой и тёмной теме системы, выберите «Как в Android».'
         : 'Material You подбирает цвета по системному акценту, если он доступен.', seg([
         { value: 'steel', label: 'Сталь' }, { value: 'pine', label: 'Хвоя' }, { value: 'graphite', label: 'Графит' },
-        { value: 'material', label: 'Material You' },
+        { value: 'material', label: 'Material You' }, { value: 'custom', label: 'Свой цвет' },
       ], palette(), (value) => {
         try { localStorage.setItem('palette', value); } catch { /* private mode */ }
         applyTheme(getTheme(), value);
       }, { label: 'Тема', cls: 'palette' })),
+      setRow('Свой цвет', 'Яркость акцента подстраивается под фон.', accentPicker()),
+      setRow('Обзор', 'Выберите блоки и их порядок.', h('button.btn', { onclick: editLayout }, icon('settings'), 'Настроить')),
+      !isAndroid() && setRow('Мини-панель', 'Управление подключением в компактном окне. Доступно также из трея.',
+        h('button.btn', { onclick: () => compactMode(true) }, icon('monitor'), 'Открыть')),
     ]));
 
     const auto = v.autostart;
@@ -273,7 +308,7 @@ export const settingsPage = {
         '«Авто» берёт sing-box-lx, только когда без него не обойтись или в серверах AmneziaWG есть параметры, которые официальное ядро пропустит.',
         corePref),
       setRow('Списки сайтов и адресов', 'Обновляются сами раз в три дня. Кнопка скачивает их заново прямо сейчас.', rsBtn),
-      setRow('Контрольный URL подключения', 'Запрос к нему через сервер показывает время ответа.', text('set-test', set.test_url, (x) => x && patch({ test_url: x }), { spellcheck: false, class: 'mono' }), 'set-test'),
+      setRow('Контрольный URL подключения', 'Для диагностики укажите HTTPS-адрес без логина и пароля.', text('set-test', set.test_url, (x) => x && patch({ test_url: x }), { spellcheck: false, class: 'mono' }), 'set-test'),
       setRow('Подробность журнала', null, level, 'set-log'),
     ].filter(Boolean)));
 

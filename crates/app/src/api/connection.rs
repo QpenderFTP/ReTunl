@@ -21,6 +21,44 @@ pub async fn poll(st: St<'_>, connections: bool, summary: Option<bool>) -> R<Pol
     Ok(st.engine.poll(connections, summary.unwrap_or(false)).await)
 }
 
+#[derive(Serialize)]
+pub struct Diagnostics {
+    // None means no endpoint or a literal IP (no DNS query required).
+    dns: Option<bool>,
+    samples: Vec<Option<u32>>,
+    http_tested: bool,
+    valid_url: bool,
+    http_ms: Option<u32>,
+    addresses: Option<String>,
+}
+
+/// Run only on user request. The webview cannot supply a host, port or tag.
+#[tauri::command]
+pub async fn diagnose(st: St<'_>) -> R<Diagnostics> {
+    let data = st.snapshot();
+    let host = data.active_profile().and_then(|p| p.address()).map(|(h, _)| h);
+    let endpoint = async {
+        let Some(host) = host else { return (None, vec![]) };
+        let literal = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
+        let Ok(ip) = crate::icmp::resolve(Some(host)).await else {
+            return (Some(false), vec![]);
+        };
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            let result = crate::util::blocking(move || crate::icmp::echo(ip)).await;
+            samples.push(result.ok().and_then(Result::ok));
+        }
+        ((!literal).then_some(true), samples)
+    };
+    let ((dns, samples), (delay, addresses)) =
+        tokio::join!(endpoint, st.engine.check_route(&data.settings.test_url));
+    Ok(Diagnostics {
+        dns, samples, http_tested: delay.is_some(),
+        valid_url: crate::engine::Engine::valid_check_url(&data.settings.test_url),
+        http_ms: delay.and_then(Result::ok), addresses,
+    })
+}
+
 #[tauri::command]
 pub async fn close_connection(st: St<'_>, id: String) -> R<()> {
     st.engine.close_connection(&id).await

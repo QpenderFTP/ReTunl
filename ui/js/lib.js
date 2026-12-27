@@ -75,6 +75,9 @@ export function s(tag, attrs = {}, ...kids) {
 
 // 24×24 line icons
 const ICONS = {
+  star: 'M12 2.5l3 6 6.6 1-4.8 4.7 1.1 6.6-5.9-3.1-5.9 3.1 1.1-6.6-4.8-4.7 6.6-1z',
+  chart: 'M4 4v16h16M9 15v-4M14 15V5M19 15V8',
+  diagnostics: 'M3 4v5a5 5 0 0 0 10 0V4M3 4h2M11 4h2M8 14v1a6 6 0 0 0 12 0v-3M20 12a2 2 0 1 1 0-4 2 2 0 0 1 0 4',
   overview: 'M12 21v-7.5M12 14c0-4.5-6-4.5-6-10M12 14c0-4.5 6-4.5 6-10',
   servers: 'M4 4.5h16v6H4zM4 13.5h16v6H4zM8 7.5h.01M8 16.5h.01',
   rules: 'M4 6h9M4 12h6M4 18h9M15 9l4 3-4 3M19 12h-6',

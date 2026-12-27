@@ -29,6 +29,11 @@ pub async fn measure(profiles: Vec<(String, Option<String>)>) -> HashMap<String,
 }
 
 async fn ping(host: Option<String>) -> Result<u32, String> {
+    let ip = resolve(host).await?;
+    crate::util::blocking(move || echo(ip)).await?
+}
+
+pub(crate) async fn resolve(host: Option<String>) -> Result<IpAddr, String> {
     let host = host.ok_or("У профиля нет адреса для ICMP")?;
     let addresses = tokio::time::timeout(
         Duration::from_secs(3),
@@ -39,11 +44,10 @@ async fn ping(host: Option<String>) -> Result<u32, String> {
     .map_err(|e| format!("DNS: {e}"))?;
     let mut ips: Vec<_> = addresses.map(|a| a.ip()).collect();
     ips.sort_by_key(|a| !a.is_ipv4());
-    let ip = *ips.first().ok_or("DNS не вернул адрес сервера")?;
-    crate::util::blocking(move || echo(ip)).await?
+    ips.into_iter().next().ok_or_else(|| "DNS не вернул адрес сервера".into())
 }
 
-fn echo(ip: IpAddr) -> Result<u32, String> {
+pub(crate) fn echo(ip: IpAddr) -> Result<u32, String> {
     use std::{
         process::{Command, Stdio},
         time::Instant,

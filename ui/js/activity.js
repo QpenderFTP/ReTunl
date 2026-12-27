@@ -88,10 +88,12 @@ export const activity = {
     tbody = empty = null;
     const running = ST().phase === 'running';
     pauseBtn = h('button.btn', { onclick: togglePause }, icon(paused ? 'play' : 'pause'), paused ? 'Продолжить' : 'Пауза');
-    root.append(pageHead('Активность', running ? [
+    root.append(pageHead('Активность', [
+      h('button.btn', { onclick: () => store.navigate('statistics') }, icon('chart'), 'Статистика'),
+      running && [
       pauseBtn,
       h('button.btn', { onclick: closeAll, title: 'Программы переподключатся заново — уже по новым правилам' }, icon('close'), 'Закрыть все'),
-    ] : [], 'Соединения программ прямо сейчас: куда идут и по какому правилу. Отсюда удобно создавать правила.'));
+    ]], 'Соединения программ прямо сейчас: куда идут и по какому правилу. Отсюда удобно создавать правила.'));
     panel = h('div.suggestion-list', { hidden: true });
     const enabled = toggle(!!detector, monitor, { 'aria-label': 'Подсказки VPN' });
     root.append(h('section.panel.suggestion-panel',

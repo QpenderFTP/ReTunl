@@ -57,6 +57,64 @@ async fn connect_and_disconnect() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Test the actual Clash delay endpoint against loopback only. No public DNS,
+/// external test site, TUN interface or operating system proxy is required.
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_use_running_outbound() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Some(core) = test_core() else { return };
+    std::env::set_var("RETUNL_NO_SYSTEM_PROXY", "1");
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        exe_dir: dir.path().into(), data_dir: dir.path().join("data"),
+        local_dir: dir.path().join("local"), portable: false,
+    };
+    for d in [paths.data_dir.clone(), paths.core_dir(), paths.ruleset_dir(), paths.run_dir()] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::copy(core, paths.core_dir().join(crate::paths::CORE_EXE)).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let url = "https://example.org/check";
+    let server = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        // Stand in for a proxy and its origin, without forwarding any bytes.
+        async fn headers(client: &mut tokio::net::TcpStream) -> String {
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\r\n\r\n") && bytes.len() < 4096 {
+                bytes.push(client.read_u8().await.unwrap());
+            }
+            String::from_utf8(bytes).unwrap()
+        }
+        let connect = headers(&mut client).await;
+        assert!(connect.starts_with("CONNECT example.org:443 "), "{connect}");
+        // A controlled failure must not stop or replace the active session.
+        client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n").await.unwrap();
+    });
+    let mut data = AppData::default();
+    data.settings.mode = InboundMode::SystemProxy;
+    data.settings.final_route = Route::Proxy;
+    data.settings.mixed_port = pick_port(0);
+    data.settings.controller_port = pick_port(0);
+    data.settings.active_profile = Some("local".into());
+    let outbound = serde_json::json!({"type": "http", "server": "127.0.0.1", "server_port": port});
+    data.profiles.push(retunl_core::Profile::new("local", "Тест #1", outbound));
+    let engine = Arc::new(Engine::new(None));
+    let req = StartRequest { data, paths, http: crate::fetch::http_client(), elevated: false };
+    engine.start(req).await.expect("connect");
+    let first = engine.status().since;
+    assert_eq!(engine.check_route("http://example.org/check").await, (None, None));
+    let (delay, addresses) = engine.check_route(url).await;
+    let poll = engine.poll(true, true).await;
+    engine.stop().await;
+    assert_eq!(delay, Some(Err(())));
+    assert!(addresses.is_none());
+    assert_eq!(poll.status.since, first);
+    assert!(poll.connections.is_some());
+    assert!(poll.traffic.unwrap().outbounds.is_some());
+    tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+}
+
 #[cfg(windows)]
 mod vless_compare;
 

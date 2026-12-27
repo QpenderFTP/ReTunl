@@ -14,6 +14,44 @@ use crate::sys::{self, Autostart, ProcInfo};
 use crate::util::{blocking, locked};
 use crate::{fetch, icons};
 
+/// Resize only the calling window. Preserve the previous size for this session.
+#[tauri::command]
+pub async fn compact_window(window: tauri::WebviewWindow, compact: bool) -> R<()> {
+    #[cfg(desktop)]
+    {
+        use tauri::LogicalSize;
+        static NORMAL: std::sync::Mutex<Option<(LogicalSize<f64>, bool)>> = std::sync::Mutex::new(None);
+        let mut normal = locked(&NORMAL);
+        let mut resize = || -> tauri::Result<()> {
+            let minimum = LogicalSize::new(960.0, 620.0);
+            if compact {
+                if normal.is_some() { return Ok(()); }
+                let maximized = window.is_maximized()?;
+                if maximized { window.unmaximize()?; }
+                let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+                window.set_min_size(Some(LogicalSize::new(360.0, 420.0)))?;
+                if let Err(e) = window.set_size(LogicalSize::new(430.0, 560.0)) {
+                    let _ = window.set_min_size(Some(minimum));
+                    return Err(e);
+                }
+                *normal = Some((size, maximized));
+            } else if let Some((size, maximized)) = *normal {
+                window.set_min_size(Some(minimum))?;
+                window.set_size(size)?;
+                if maximized { window.maximize()?; }
+                *normal = None;
+            }
+            Ok(())
+        };
+        return resize().map_err(|e| e.to_string());
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (window, compact);
+        Ok(())
+    }
+}
+
 #[tauri::command]
 pub async fn list_processes() -> R<Vec<ProcInfo>> {
     blocking(sys::processes).await

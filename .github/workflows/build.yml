@@ -1,5 +1,5 @@
 # Installers for Windows (NSIS .exe) and macOS (.dmg, Apple Silicon + Intel),
-# APKs for Android (arm64 and armv7 phones).
+# Android APKs: arm64 for testing, plus armv7 for stable releases.
 # Run it by hand (Actions → Build → Run workflow) or push a tag like v0.1.0:
 # a tag also publishes a release with all of them attached.
 #
@@ -149,6 +149,7 @@ jobs:
   android:
     runs-on: ubuntu-latest
     env:
+      BUILD_ARMV7: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && 'yes' || 'no' }}
       NDK_VERSION: 29.0.14206865
       ANDROID_PLATFORM: android-37.0
       TAURI_CLI_VERSION: 2.12.4
@@ -238,7 +239,12 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: cargo tauri android build --apk --split-per-abi --target aarch64 --target armv7
+        run: |
+          targets=(--target aarch64)
+          if [[ "$BUILD_ARMV7" == "yes" ]]; then
+            targets+=(--target armv7)
+          fi
+          cargo tauri android build --apk --split-per-abi "${targets[@]}"
 
       - name: Name the APKs
         run: |
@@ -248,7 +254,9 @@ jobs:
           mkdir -p dist
           # a name ending in -unsigned.apk means the key did not apply: then this fails
           cp "$out/arm64/release/app-arm64-release.apk" "dist/ReTunl_${v}_arm64.apk"
-          cp "$out/arm/release/app-arm-release.apk" "dist/ReTunl_${v}_armv7.apk"
+          if [[ "$BUILD_ARMV7" == "yes" ]]; then
+            cp "$out/arm/release/app-arm-release.apk" "dist/ReTunl_${v}_armv7.apk"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

@@ -5,7 +5,7 @@ import {
   pageHead, fmtAgo, fmtBytes, fmtDate, now, plural, banner, field, formError, showError,
 } from './lib.js';
 import {
-  store, D, S, act, refresh, protoParts, addressOf, importText, importClipboard, importFile, copyText,
+  store, D, S, favorites, act, refresh, protoParts, addressOf, importText, importClipboard, importFile, copyText,
   reportImport, needsLx, downloadCore, paintCoreBar, isAndroid, isWindows, viaWireSock, isCisco, scanQr,
 } from './store.js';
 import { countryFlag, nameBesideFlag } from './country.js';
@@ -86,9 +86,11 @@ function emptyState() {
 }
 
 function group(sub, list) {
+  const pinned = favorites();
+  list.sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)));
   return h('section.group',
     sub ? subHead(sub) : h('div.group-head', h('div.group-info', h('h2.group-title', 'Добавлены вручную'))),
-    h('div.panel.list', list.length ? list.map(row) : h('div.list-empty', 'В подписке нет серверов, которые понимает sing-box.')));
+    h('div.panel.list', list.length ? list.map(p => row(p, pinned)) : h('div.list-empty', 'В подписке нет серверов, которые понимает sing-box.')));
 }
 
 function subHead(sub) {
@@ -125,7 +127,7 @@ function latencyEl(lat) {
   return h('span.lat' + (lat.ms > 600 ? '.slow' : ''), { title: 'ICMP до адреса сервера' }, `${lat.ms} мс`);
 }
 
-function row(p) {
+function row(p, pinned) {
   const active = S().active_profile === p.id;
   const { base, extra } = protoParts(p);
   const id = 'srv-' + p.id;
@@ -141,6 +143,16 @@ function row(p) {
         isWindows() && p.xray && p.outbound.type === 'vless' ? h('span.tag', 'Xray-core') : null,
         isCisco(p) ? ciscoTag() : null,
         needsLx(p) ? h('span.tag.warn', { title: 'Официальный sing-box не умеет этот сервер' }, 'нужно ядро sing-box-lx') : null)),
+    h('button.icon-btn.favorite', {
+      'aria-label': 'Избранное · ' + p.name, 'aria-pressed': String(pinned.has(p.id)),
+      title: pinned.has(p.id) ? 'Убрать из избранного' : 'Закрепить вверху списка',
+      onclick: () => {
+        if (pinned.has(p.id)) pinned.delete(p.id); else pinned.add(p.id);
+        try { localStorage.setItem('favorites', JSON.stringify([...pinned])); }
+        catch (e) { errorToast(e); }
+        store.navigate('servers', true);
+      },
+    }, icon('star')),
     latencyEl(store.view.latency[p.id]),
     h('button.icon-btn.srv-test', {
       'aria-label': 'Проверить ICMP-пинг «' + p.name + '»', title: 'Проверить ICMP-пинг',

@@ -7,24 +7,29 @@ import {
   store, on, emit, refresh, ST, D, activeProfile, toggleConnection, adminDialog, isOn, isAndroid,
   profile, connect,
 } from './store.js';
+import { compactMode } from './layout.js';
 import { overview, speedProgress } from './overview.js';
 import { servers } from './servers.js';
 import { ciscoLogin } from './cisco.js';
 import { myServers, loadHosts } from './hosts.js';
 import { rules } from './rules.js';
 import { activity } from './activity.js';
+import { diagnostics } from './diagnostics.js';
+import { statistics, observe, recording, suspend } from './statistics.js';
 import { logs } from './logs.js';
 import { firstLaunch, showGuide } from './guide.js';
 import { settingsPage, applyTheme } from './settings.js';
 import { checkUpdate, installUpdate } from './updates.js';
 
-const PAGES = [overview, servers, myServers, rules, activity, logs, settingsPage];
+const PAGES = [overview, servers, myServers, rules, activity, logs, settingsPage, statistics, diagnostics];
 const page = () => PAGES.find((p) => p.id === store.page) || overview;
 const byId = (id) => PAGES.find((p) => p.id === id);
 
 // Phones: four sections in the tab bar, the rest under «Ещё»
 const TABS = ['overview', 'servers', 'rules', 'activity'];
 const MORE = [
+  ['statistics', 'Трафик приложений и история соединений'],
+  ['diagnostics', 'Проверка сервера, VPN и правил'],
   ['hosts', 'Свои VPS: установка VPN и клиенты'],
   ['logs', 'Сообщения ядра и ReTunl'],
   ['settings', 'DNS, оформление, перенос на другое устройство'],
@@ -204,8 +209,10 @@ async function poll() {
   const requestedPage = store.page;
   try {
     const wantConns = requestedPage === 'activity' && activity.needsConnections();
-    const res = await invoke('poll', { connections: wantConns, summary: requestedPage === 'overview' });
+    const collect = recording();
+    const res = await invoke('poll', { connections: wantConns || collect, summary: requestedPage === 'overview' });
     if (document.hidden || ST().phase !== 'running' || ST().since !== st.since || requestedPage !== store.page) return;
+    if (collect && res.status.since === st.since) observe(res);
     const before = ST();
     store.traffic = res.traffic;
     if (res.blocks) store.blocks = res.blocks;
@@ -247,7 +254,8 @@ function tickClock() {
 }
 
 function keyboard(e) {
-  if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-7]$/.test(e.key) && !document.querySelector('dialog[open]')) {
+  if (store.compact) return;
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) && !document.querySelector('dialog[open]')) {
     e.preventDefault();
     navigate(PAGES[Number(e.key) - 1].id);
   }
@@ -288,12 +296,14 @@ async function init() {
   listen('status', (st) => {
     store.view.status = st;
     if (st.phase !== 'running') {
+      suspend();
       store.traffic = null;
       store.conns = null;
     }
     emit('status');
     if (st.phase === 'running') poll();
   });
+  listen('compact-mode', on => compactMode(on));
   listen('need-admin', () => adminDialog());
   // Cisco Secure Client wants a login before ReTunl can connect
   listen('cisco-login', (id) => { const p = profile(id); if (p) ciscoLogin(p, connect); });

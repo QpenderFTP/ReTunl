@@ -113,14 +113,24 @@ export function profileByTag(tag) {
   return ps.find((p) => p.name === tag) || ps.find((p) => tag.startsWith(p.name + ' #'));
 }
 
+export function favorites() {
+  try {
+    const saved = new Set(JSON.parse(localStorage.getItem('favorites') || '[]'));
+    return new Set(D().profiles.filter(p => saved.has(p.id)).map(p => p.id));
+  } catch { return new Set(); }
+}
+
 export function profileOptions() {
   const d = D();
   const out = [];
   const opt = (p) => h('option', { value: p.id }, p.name);
-  const manual = d.profiles.filter((p) => !p.subscription);
+  const pinned = favorites();
+  const others = d.profiles.filter(p => !pinned.has(p.id));
+  if (pinned.size) out.push(h('optgroup', { label: '★ Избранное' }, d.profiles.filter(p => pinned.has(p.id)).map(opt)));
+  const manual = others.filter((p) => !p.subscription);
   if (manual.length) out.push(d.subscriptions.length ? h('optgroup', { label: 'Добавлены вручную' }, manual.map(opt)) : manual.map(opt));
   for (const sub of d.subscriptions) {
-    const ps = d.profiles.filter((p) => p.subscription === sub.id);
+    const ps = others.filter((p) => p.subscription === sub.id);
     if (ps.length) out.push(h('optgroup', { label: sub.name }, ps.map(opt)));
   }
   return out;

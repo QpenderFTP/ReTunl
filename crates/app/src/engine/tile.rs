@@ -51,6 +51,7 @@ async fn prepare(dir: PathBuf) -> Result<String, String> {
     status.warnings = prepared.warnings;
     save_session(&paths, Saved {
         port,
+        diagnostic_tag: prepared.diagnostic_tag,
         secret: opts.controller_secret,
         signatures: rule_signatures(&data),
         status,

@@ -127,7 +127,7 @@ pub struct StartRequest {
 struct Session {
     id: u64,
     clash: Clash,
-    #[cfg(desktop)]
+    diagnostic_tag: OnceLock<String>,
     addresses: OnceLock<String>,
     mode: InboundMode,
     mixed_port: u16,
@@ -137,6 +137,7 @@ struct Session {
 
 /// A config that is written down and that the core accepts.
 struct Prepared {
+    diagnostic_tag: Option<String>,
     ip_probe: Option<crate::public_ip::Probe>,
     /// The sing-box that runs it.
     core: PathBuf,
@@ -484,7 +485,7 @@ impl Engine {
             direct_dns_tls,
             wiresock: wiresock_plan.as_ref().map(|p| p.link.clone()),
         };
-        let Prepared { core, kind, config, mut warnings, ip_probe } = self.prepare_config(&data, &paths, &http, &opts).await?;
+        let Prepared { core, kind, config, mut warnings, ip_probe, diagnostic_tag } = self.prepare_config(&data, &paths, &http, &opts).await?;
 
         self.set_step("Проверяю конфигурацию…");
         let (exe, file, dir) = (core.clone(), config.clone(), paths.run_dir());
@@ -499,6 +500,9 @@ impl Engine {
         self.lock().cisco_logout = cisco_logout;
 
         let (session, slow_start) = self.launch(&core, &config, &data, &paths, &secret, elevated).await?;
+        if let Some(tag) = diagnostic_tag {
+            let _ = session.diagnostic_tag.set(tag);
+        }
         self.wait_until_up(&session, &paths, slow_start).await?;
 
         let mut st = Status::new(Phase::Running);
@@ -511,6 +515,7 @@ impl Engine {
         save_session(&paths, Saved {
             port: data.settings.controller_port,
             secret: secret.clone(),
+            diagnostic_tag: session.diagnostic_tag.get().cloned(),
             signatures: session.signatures.clone(),
             status: st.clone(),
         })?;
@@ -530,10 +535,9 @@ impl Engine {
             tauri::async_runtime::spawn(async move {
                 let addresses = probe.measure().await;
                 if !engine.is_current(session.id) { return; }
+                let _ = session.addresses.set(addresses.clone());
                 #[cfg(target_os = "android")]
                 let _ = blocking(move || tauri_plugin_retunl_vpn::tray_info(port, &profile, &addresses)).await;
-                #[cfg(desktop)]
-                let _ = session.addresses.set(addresses);
             });
         }
         self.log_app("INFO", "Подключено");
@@ -600,7 +604,11 @@ impl Engine {
         let json = serde_json::to_vec_pretty(&built.config).map_err(|e| e.to_string())?;
         std::fs::write(&config, json).map_err(|e| format!("Не удалось записать конфигурацию: {e}"))?;
 
-        Ok(Prepared { core, kind, config, warnings, ip_probe })
+        // Use the actual unique outbound tag, even for duplicate server names.
+        let diagnostic_tag = data.active_profile().and_then(|p| {
+            built.tags.into_iter().find(|(_, id)| id == &p.id).map(|(tag, _)| tag)
+        });
+        Ok(Prepared { core, kind, config, warnings, ip_probe, diagnostic_tag })
     }
 
     /// WireSock and its helper, for the server that goes through them. Gives
@@ -676,7 +684,7 @@ impl Engine {
         let signatures = rule_signatures(data);
         let session = Arc::new(Session {
             id: self.next_id.fetch_add(1, Ordering::SeqCst),
-            #[cfg(desktop)]
+            diagnostic_tag: OnceLock::new(),
             addresses: OnceLock::new(),
             clash: Clash::new(data.settings.controller_port, secret),
             mode,
@@ -767,7 +775,7 @@ impl Engine {
         }
         let session = Arc::new(Session {
             id: self.next_id.fetch_add(1, Ordering::SeqCst),
-            #[cfg(desktop)]
+            diagnostic_tag: saved.diagnostic_tag.map(OnceLock::from).unwrap_or_default(),
             addresses: OnceLock::new(),
             clash: Clash::new(saved.port, &saved.secret),
             mode: InboundMode::Tun,
@@ -958,6 +966,24 @@ impl Engine {
         self.is_current(s.id).then(|| (s.id, totals.download_total, totals.upload_total, s.addresses.get().cloned()))
     }
 
+    // sing-box can silently replace a plain HTTP probe URL with its default.
+    // Never initiate an implicit request to a different host.
+    pub fn valid_check_url(url: &str) -> bool {
+        url.starts_with("https://") && reqwest::Url::parse(url).is_ok_and(|u| {
+            u.has_host() && u.username().is_empty() && u.password().is_none()
+        })
+    }
+
+    pub async fn check_route(&self, url: &str) -> (Option<Result<u32, ()>>, Option<String>) {
+        let Some(s) = self.session() else { return (None, None) };
+        let delay = match s.diagnostic_tag.get() {
+            Some(tag) if Self::valid_check_url(url) => Some(s.clash.delay(tag, url, 5000).await.map_err(|_| ())),
+            _ => None,
+        };
+        if !self.is_current(s.id) { return (None, None); }
+        (delay, s.addresses.get().cloned())
+    }
+
     pub async fn poll(&self, with_connections: bool, summary: bool) -> Poll {
         let status = self.status();
         let blocks = self.blocks.stats();
@@ -967,7 +993,16 @@ impl Engine {
         let result = if with_connections {
             session.clash.connections::<Value>().await.map(|s| {
                 let (traffic, rows) = poll_totals(s);
-                (traffic, Some(rows.iter().map(|c| conn_view(c, &session)).collect()))
+                let connections: Vec<_> = rows.iter().map(|c| conn_view(c, &session)).collect();
+                let mut traffic = traffic;
+                if summary {
+                    let mut counts = HashMap::new();
+                    for c in &connections {
+                        *counts.entry(c.outbound.clone()).or_insert(0) += 1;
+                    }
+                    traffic.outbounds = Some(counts);
+                }
+                (traffic, Some(connections))
             })
         } else if summary {
             session.clash.connections::<RouteOnly>().await.map(|s| {
@@ -1134,6 +1169,8 @@ fn mode_label(m: InboundMode) -> &'static str {
 #[cfg(target_os = "android")]
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    #[serde(default)]
+    diagnostic_tag: Option<String>,
     port: u16,
     secret: String,
     signatures: Vec<(String, Vec<String>)>,

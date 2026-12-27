@@ -100,7 +100,7 @@
     logs.push({ seq: ++seq, time: d.toTimeString().slice(0, 8), level, source, text });
     if (logs.length > 4000) logs.shift();
   };
-  log('info', 'ReTunl 0.3.6 запущен', 'app');
+  log('info', 'ReTunl 0.3.7 запущен', 'app');
 
   const setStatus = (s) => { status = { ...status, ...s }; emit('status', clone(status)); };
 
@@ -383,7 +383,7 @@
 
   const handlers = {
     ...adminHandlers,
-    get_state:() => ({ data: { ...data, profiles: data.profiles.map(p => ({ ...p, xray: usesXray(p) })) }, status, elevated: !/user/.test(location.hash), core: { path: core, expected: '1.14.4', lx_path: lxCore, lx_expected: '1.14.4-lx.32', xray_installed: xrayInstalled, xray_version: '26.11.9', needs: needs() }, latency, autostart, version: '0.3.6', data_dir: ANDROID ? '/data/user/0/app.retunl/files' : MAC ? '/Users/me/Library/Application Support/ReTunl' : 'C:\\Users\\me\\AppData\\Roaming\\ReTunl', portable: false, warning: null, platform: ANDROID ? 'android' : MAC ? 'macos' : 'windows', blocks: clone(blocks), speed, speed_targets: SPEED_TARGETS, wiresock: /nows/.test(location.hash) ? null : 'C:\\Program Files\\WireSock VPN Client\\bin\\wiresock-client.exe', cisco: /nocisco/.test(location.hash) || MAC || ANDROID ? null : 'C:\\Program Files (x86)\\Cisco\\Cisco Secure Client\\vpncli.exe' }),
+    get_state:() => ({ data: { ...data, profiles: data.profiles.map(p => ({ ...p, xray: usesXray(p) })) }, status, elevated: !/user/.test(location.hash), core: { path: core, expected: '1.14.4', lx_path: lxCore, lx_expected: '1.14.4-lx.32', xray_installed: xrayInstalled, xray_version: '26.11.9', needs: needs() }, latency, autostart, version: '0.3.7', data_dir: ANDROID ? '/data/user/0/app.retunl/files' : MAC ? '/Users/me/Library/Application Support/ReTunl' : 'C:\\Users\\me\\AppData\\Roaming\\ReTunl', portable: false, warning: null, platform: ANDROID ? 'android' : MAC ? 'macos' : 'windows', blocks: clone(blocks), speed, speed_targets: SPEED_TARGETS, wiresock: /nows/.test(location.hash) ? null : 'C:\\Program Files\\WireSock VPN Client\\bin\\wiresock-client.exe', cisco: /nocisco/.test(location.hash) || MAC || ANDROID ? null : 'C:\\Program Files (x86)\\Cisco\\Cisco Secure Client\\vpncli.exe' }),
     get_catalog: () => CATALOG,
     import_text: ({ text }) => {
       if (text.trim().startsWith('retunl-bundle:')) return summary({ bundle: text.trim() });
@@ -454,6 +454,12 @@
       { name: 'AmneziaVPN', description: 'AmneziaWG Tunnel', up: true, addresses: ['10.8.1.3'], tunnel: true },
       { name: 'Беспроводная сеть', description: 'Intel Wi-Fi 6 AX201', up: false, addresses: ['169.254.96.62'], tunnel: false },
     ],
+    compact_window: () => {},
+    diagnose: async () => {
+      await wait(350);
+      const live = status.phase === 'running';
+      return { dns: true, samples: [26, 34, 30], http_tested: live, http_ms: live ? 114 : null, addresses: null };
+    },
     test_latency: async ({ ids }) => {
       if (data.profiles.some(p => (!ids || ids.includes(p.id)) && usesXray(p))) xrayInstalled = true;
       await wait(900);

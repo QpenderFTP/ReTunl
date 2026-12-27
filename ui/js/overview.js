@@ -31,10 +31,22 @@ export const overview = {
   render(root) {
     refs = {};
     const st = ST();
-    add(root, [head(st), banners(st),
-      h('div.ov-grid',
-        h('div.ov-main', controls(st), forkPanel(st), readouts(st)),
-        h('aside.ov-side', { 'aria-label': 'Проверки' }, speedCard(), blocksCard(st)))]);
+    if (store.compact) {
+      const select = h('select.select', { 'aria-label': 'Сервер', disabled: !D().profiles.length,
+        onchange: () => act(() => invoke('set_active', { id: select.value })),
+      }, profileOptions());
+      select.value = S().active_profile || '';
+      add(root, [h('button.btn.small', { onclick: () => compactMode(false) }, icon('monitor'), 'Полное окно'),
+        head(st), select, readouts(st), st.error && banner('error', 'Ошибка подключения', st.error)]);
+    } else {
+      const render = { fork: forkPanel, traffic: readouts, speed: speedCard, blocks: blocksCard };
+      const panels = layout().map(b => b.visible && render[b.key](st));
+      const side = panels.slice(2).filter(Boolean);
+      add(root, [head(st), banners(st),
+        h('div.ov-grid' + (side.length ? '' : '.single'),
+          h('div.ov-main', controls(st), panels.slice(0, 2)),
+          side.length > 0 && h('aside.ov-side', { 'aria-label': 'Проверки' }, side))]);
+    }
     this.onTraffic();
   },
   onSpeed() {
@@ -148,6 +160,7 @@ function banners(st) {
   return out;
 }
 
+import { compactMode, layout } from './layout.js';
 import { countryFlag } from './country.js';
 
 function controls() {

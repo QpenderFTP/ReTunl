@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::engine::{Phase, Status};
 use crate::state::AppState;
@@ -30,14 +30,18 @@ pub fn build(app: &AppHandle) -> tauri::Result<Tray> {
     let details = info("details", "Отключено")?;
     let speed = info("speed", "Скорость —")?;
     let ips = info("ips", "IP —")?;
-    let menu = Menu::with_items(app, &[&details, &speed, &ips, &sep, &show, &toggle, &quit_item])?;
+    let compact = MenuItem::with_id(app, "compact", "Мини-панель", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&details, &speed, &ips, &sep, &show, &compact, &toggle, &quit_item])?;
     TrayIconBuilder::with_id("main")
         .icon(Image::from_bytes(ICON_OFF)?)
         .tooltip("ReTunl — отключено")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => show_main(app),
+            "show" | "compact" => {
+                let _ = app.emit("compact-mode", event.id().as_ref() == "compact");
+                show_main(app);
+            }
             "toggle" => toggle_connection(app),
             "quit" => quit(app),
             _ => {}
