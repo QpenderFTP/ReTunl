@@ -3,7 +3,8 @@ name = "retunl"
 description = "Split tunneling for WireGuard, VLESS, Hysteria and other VPN protocols"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+authors.workspace = true
 
 # The app is a library: the desktop binary (main.rs) and Android load it.
 [lib]

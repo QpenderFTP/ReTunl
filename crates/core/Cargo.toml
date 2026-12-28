@@ -3,7 +3,8 @@ name = "retunl-core"
 description = "Profiles, split-tunnel rules and sing-box config generation for ReTunl"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+authors.workspace = true
 
 [dependencies]
 serde.workspace = true

@@ -5,8 +5,8 @@ members = ["crates/core", "crates/app"]
 [workspace.package]
 version = "0.3.7"
 edition = "2021"
-license = "MIT"
-authors = ["ReTunl contributors"]
+license-file = "LICENSE"
+authors = ["Akazukin"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
