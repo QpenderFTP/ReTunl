@@ -150,6 +150,14 @@ pub fn run() {
             let h = handle.clone();
             state.engine.set_listener(Box::new(move |st| {
                 let _ = h.emit("status", &st);
+                if st.phase == engine::Phase::Running {
+                    let app = h.clone();
+                    let state = h.state::<Arc<AppState>>();
+                    let url = util::locked(&state.data).settings.test_url.clone();
+                    state.engine.monitor_route(url, move |reason| {
+                        let _ = app.emit("route-warning", reason);
+                    });
+                }
                 #[cfg(desktop)]
                 tray::update(&h, &st);
             }));

@@ -1,2 +1,3 @@
 tools/retunl-core/*.go text eol=lf
+tools/libbox-tcp-http.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 tools/retunl-core/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

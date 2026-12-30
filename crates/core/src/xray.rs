@@ -111,6 +111,19 @@ fn transport(tr: &Value, stream: &mut Value) -> Result<(), String> {
     let network = tr["type"].as_str().ok_or("У транспорта VLESS нет типа")?;
     let mut params = Value::Object(Map::new());
     match network {
+        "http" if tr["tcp_header"] == true => {
+            fields(tr, &["type", "tcp_header", "path", "host"], "tcp.http")?;
+            let path = tr["path"].as_str().unwrap_or("/");
+            let mut request = json!({"method":"GET", "path":[path]});
+            if let Some(hosts) = tr.get("host") {
+                if !hosts.as_array().is_some_and(|a| a.iter().all(Value::is_string)) {
+                    return Err("Для TCP HTTP нужен список имён Host.".into());
+                }
+                request["headers"] = json!({"Host":hosts});
+            }
+            stream["rawSettings"] = json!({"header":{"type":"http","request":request}});
+            return Ok(());
+        }
         "ws" => {
             fields(
                 tr,

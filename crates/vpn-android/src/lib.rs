@@ -47,7 +47,7 @@ fn call<T: DeserializeOwned>(cmd: &str, args: Value) -> Result<T, String> {
 /// One sing-box instance as the Kotlin side sees it.
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct BoxStatus {
-    /// "none", "starting", "running", "stopped" or "failed"
+    /// "none", "starting", "running", "stopped", "interrupted" or "failed"
     pub state: String,
     /// Why it stopped or failed.
     pub error: Option<String>,
@@ -55,7 +55,7 @@ pub struct BoxStatus {
 
 impl BoxStatus {
     pub fn ended(&self) -> bool {
-        matches!(self.state.as_str(), "none" | "stopped" | "failed")
+        matches!(self.state.as_str(), "none" | "stopped" | "interrupted" | "failed")
     }
 }
 

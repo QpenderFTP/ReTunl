@@ -17,6 +17,26 @@ fn test_core() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
+#[test]
+fn interruption_reasons_are_scoped_and_safe_for_notifications() {
+    let engine = Engine::new(None);
+    engine.push_core_line("FATAL[0000] previous session failed");
+    engine.begin_core_log();
+    engine.push_core_line("+0300 2026-11-06 12:01:35 ERROR request to one site failed");
+    assert_eq!(engine.core_error(true), None);
+    assert_eq!(engine.core_error(false).as_deref(), Some("request to one site failed"));
+    engine.push_core_line("FATAL[0001] server.example:443: connection reset by peer");
+    assert_eq!(engine.core_error(true).as_deref(), Some("Удалённая сторона разорвала соединение."));
+    assert!(interruption_reason("no such host").contains("DNS"));
+    assert!(interruption_reason("i/o timeout").contains("ожидания"));
+    assert!(!interruption_reason("https://example.org/private").contains("private"));
+    assert!(!Status::failed("Ошибка запуска".into()).interrupted);
+    let status = Status::interrupted(Some("Test".into()), "Сбой".into());
+    assert_eq!(status.profile.as_deref(), Some("Test"));
+    assert_eq!(status.phase, Phase::Failed);
+    assert!(status.interrupted);
+}
+
 /// A real connection in proxy mode, without touching the system proxy.
 #[tokio::test(flavor = "multi_thread")]
 async fn connect_and_disconnect() {
@@ -39,7 +59,8 @@ async fn connect_and_disconnect() {
     let port = data.settings.mixed_port;
 
     let engine = Arc::new(Engine::new(None));
-    let req = StartRequest { data, paths: paths.clone(), http: crate::fetch::http_client(), elevated: false };
+    let request = || StartRequest { data: data.clone(), paths: paths.clone(), http: crate::fetch::http_client(), elevated: false };
+    let req = request();
     engine.start(req).await.expect("connect");
     assert_eq!(engine.status().phase, Phase::Running);
     assert!(!port_free(port), "proxy port is not listening");
@@ -54,6 +75,23 @@ async fn connect_and_disconnect() {
     assert!(port_free(port), "sing-box still holds the port");
     let (lines, _) = engine.logs_after(0);
     assert!(lines.iter().any(|l| l.source == "core"), "no sing-box output in the log");
+    assert!(!engine.status().interrupted);
+
+    // Terminate only our isolated child without going through the stop command.
+    engine.start(request()).await.expect("reconnect");
+    engine.push_core_line("+0300 2026-11-06 12:01:35 ERROR unrelated request timeout");
+    engine.lock().child.as_mut().unwrap().kill().unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while engine.status().phase == Phase::Running && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let status = engine.status();
+    assert_eq!(status.phase, Phase::Failed);
+    assert!(status.interrupted);
+    assert!(status.error.unwrap().contains("sing-box"));
+    engine.start(request()).await.expect("recover");
+    assert!(!engine.status().interrupted);
+    engine.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -105,6 +143,19 @@ async fn diagnostics_use_running_outbound() {
     let first = engine.status().since;
     assert_eq!(engine.check_route("http://example.org/check").await, (None, None));
     let (delay, addresses) = engine.check_route(url).await;
+    tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+
+    // The local upstream is gone but the proxy itself stays alive. Send three
+    // real requests through it, verifying the core's log format and tag.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.monitor_route(url.to_string(), move |reason| { let _ = tx.send(reason); });
+    let local = engine.session().unwrap().mixed_port;
+    for _ in 0..3 {
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", local)).await.unwrap();
+        client.write_all(b"CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n").await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(1), client.read_u8()).await;
+    }
+    let warning = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await;
     let poll = engine.poll(true, true).await;
     engine.stop().await;
     assert_eq!(delay, Some(Err(())));
@@ -112,7 +163,8 @@ async fn diagnostics_use_running_outbound() {
     assert_eq!(poll.status.since, first);
     assert!(poll.connections.is_some());
     assert!(poll.traffic.unwrap().outbounds.is_some());
-    tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+    assert_eq!(poll.status.phase, Phase::Running);
+    assert!(!warning.expect("missing route warning").unwrap().is_empty());
 }
 
 #[cfg(windows)]

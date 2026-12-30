@@ -879,6 +879,16 @@ struct Used {
     core: CoreKind,
 }
 
+fn check_tcp_header(p: &Profile, os: Os) -> Res<()> {
+    if p.tcp_http_header() && os != Os::Android && !p.uses_xray_on(os) {
+        return err(format!(
+            "Для сервера «{}» с заголовком TCP HTTP нужен Xray-core на Windows или встроенное ядро ReTunl на Android.",
+            p.name
+        ));
+    }
+    Ok(())
+}
+
 fn used_servers(ctx: &mut Ctx, wiresock: Option<&WireSockLink>, extended_available: bool) -> Res<Used> {
     let data = ctx.data;
     let s = &data.settings;
@@ -901,6 +911,7 @@ fn used_servers(ctx: &mut Ctx, wiresock: Option<&WireSockLink>, extended_availab
     let native = used.iter().map(|(p, _)| *p).filter(|p| !via_wiresock(p) && !p.uses_xray_on(ctx.os));
     let core = choose_core(s.core, native, extended_available)?;
     for (p, tag) in used {
+        check_tcp_header(p, ctx.os)?;
         tags.insert(tag.clone(), p.id.clone());
         if let Some(w) = wiresock.filter(|_| via_wiresock(p)) {
             servers.outbounds.push(w.outbound(&tag));
@@ -1103,6 +1114,7 @@ pub fn build_probe(profiles: &[&Profile], settings: &Settings, port: u16, secret
     }
     let mut servers = Servers::new(json!({"type": "direct", "tag": TAG_DIRECT}));
     for p in profiles {
+        check_tcp_header(p, Os::CURRENT)?;
         let Some(mut ob) = p.outbound.as_object().cloned() else { continue };
         if core == CoreKind::Official {
             awg::strip_for_official(&mut ob);

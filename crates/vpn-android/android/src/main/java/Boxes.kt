@@ -59,9 +59,10 @@ object Boxes {
             // a moment to come up after the start; after that a missing process means it is gone
             val starting = v.state == "starting" && System.currentTimeMillis() - v.at < 15_000
             if (!starting) {
-                val why = "VPN-служба Android завершилась."
-                VpnState.write(app, id, "failed", why)
-                return State("failed", why)
+                val why = VpnState.processExitReason(app, v.at)
+                val state = if (v.state == "running") "interrupted" else "failed"
+                VpnState.write(app, id, state, why)
+                return State(state, why)
             }
         }
         return State(v.state, v.error)

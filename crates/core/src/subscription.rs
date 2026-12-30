@@ -88,7 +88,8 @@ fn shorten(line: &str) -> String {
     let name = line.rsplit_once('#').map(|(_, n)| crate::util::pct_decode(n));
     match name {
         Some(n) if !n.trim().is_empty() => format!("{}… {}", &line[..scheme_end], n.trim()),
-        _ => line.chars().take(48).collect::<String>() + if line.chars().count() > 48 { "…" } else { "" },
+        _ if scheme_end > 0 => format!("{}…", &line[..scheme_end]),
+        _ => "Запись подписки".into(),
     }
 }
 
@@ -185,6 +186,42 @@ https://sub.example.com/abc
         let r = parse_text(&STANDARD.encode(LINKS));
         assert_eq!(r.profiles.len(), 2);
         assert_eq!(r.profiles[1].name, "B");
+    }
+
+    #[test]
+    fn mixed_subscription_keeps_vless_reality_tcp_http() {
+        let text = concat!(
+            "hysteria2://pass@one.example:443#First\r\n",
+            "vless://7ef29c14-680a-4a42-8801-6f05fcd73474@two.example:443?",
+            "encryption=none&fp=chrome&headerType=http&host=&path=%2F&",
+            "pbk=aeRrTURClgKysZVCOjPaP7wLeV8NO-oOSl21C9MueAQ&security=reality&",
+            "sid=0123abcd&sni=front.example&spx=%2Ftest&support-x25519mlkem768=true&type=tcp#Second"
+        );
+        let r = parse_text(&STANDARD.encode(text));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(r.profiles.len(), 2);
+        let v = &r.profiles[1];
+        assert_eq!(v.name, "Second");
+        assert_eq!(v.outbound["tls"]["reality"]["short_id"], "0123abcd");
+        assert_eq!(v.outbound["transport"], json!({"type":"http","tcp_header":true,"path":"/"}));
+        let stream = &crate::xray::vless(&v.outbound).unwrap()["streamSettings"];
+        assert_eq!(stream["network"], "raw");
+        assert_eq!(stream["security"], "reality");
+        assert_eq!(stream["rawSettings"]["header"]["type"], "http");
+        assert_eq!(stream["rawSettings"]["header"]["request"]["path"], json!(["/"]));
+        assert!(stream["rawSettings"]["header"]["request"].get("headers").is_none());
+    }
+
+    #[test]
+    fn unsupported_tcp_header_does_not_expose_credentials_or_drop_other_profiles() {
+        let r = parse_text(concat!(
+            "hysteria2://pass@one.example:443#First\n",
+            "vless://7ef29c14-680a-4a42-8801-6f05fcd73474@two.example:443?type=tcp&headerType=unknown"
+        ));
+        assert_eq!(r.profiles.len(), 1);
+        assert_eq!(r.errors.len(), 1);
+        assert_eq!(r.errors[0].0, "vless://…");
+        assert!(r.errors[0].1.contains("unknown"));
     }
 
     #[test]

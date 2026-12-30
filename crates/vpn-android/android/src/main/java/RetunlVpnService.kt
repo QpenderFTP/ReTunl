@@ -40,6 +40,7 @@ class RetunlVpnService : VpnService() {
         const val EXTRA_ID = "id"
         private const val CHANNEL = "vpn"
         private const val NOTE = 1
+        private const val INTERRUPTION_NOTE = 2
     }
 
     // These entry points only prepare data; they never initialize an Activity.
@@ -140,7 +141,7 @@ class RetunlVpnService : VpnService() {
     override fun onDestroy() {
         unregisterReceiver(info)
         ticker?.cancel(false)
-        current?.let { VpnState.write(this, it, "failed", "Android остановил VPN-службу.") }
+        current?.let { recordStop(it, "Android остановил VPN-службу.") }
         server?.let { Boxes.close(it) }
         server = null
         current = null
@@ -151,6 +152,7 @@ class RetunlVpnService : VpnService() {
     }
 
     private fun start(id: String, fromTile: Boolean = false) {
+        getSystemService(NotificationManager::class.java).cancel(INTERRUPTION_NOTE)
         ticker?.cancel(false)
         profile = ""
         addresses = ""
@@ -171,7 +173,11 @@ class RetunlVpnService : VpnService() {
             if (fromTile) Libbox.checkConfig(config)
             controllerPort = JSONObject(config).optJSONObject("experimental")?.optJSONObject("clash_api")
                 ?.optString("external_controller")?.substringAfterLast(':')?.toIntOrNull() ?: 0
-            val s = Libbox.newCommandServer(Boxes.Handler { later { stop(id, null) } }, Platform(applicationContext, this))
+            lateinit var s: CommandServer
+            s = Libbox.newCommandServer(Boxes.Handler {
+                // A late callback from the previous core must not stop its replacement.
+                later { if (server === s) stop(id, "Ядро VPN запросило остановку службы.") }
+            }, Platform(applicationContext, this))
             server = s
             s.startOrReloadService(config, OverrideOptions())
             VpnState.write(this, id, "running", profile = profile)
@@ -212,11 +218,31 @@ class RetunlVpnService : VpnService() {
         server?.let { Boxes.close(it) }
         server = null
         current = null
-        val which = running ?: id
-        if (which != null && VpnState.read(this)?.let { it.id == which && it.live } == true) {
-            VpnState.write(this, which, if (reason != null) "failed" else "stopped", reason)
-        }
+        (running ?: id)?.let { recordStop(it, reason) }
         finish()
+    }
+
+    private fun recordStop(id: String, reason: String?) {
+        val previous = VpnState.read(this)?.takeIf { it.id == id && it.live } ?: return
+        val state = when {
+            reason == null -> "stopped"
+            previous.state == "running" -> "interrupted"
+            else -> "failed"
+        }
+        VpnState.write(this, id, state, reason)
+        if (state != "interrupted" || reason == null) return
+        // The WebView may be closed. Keep this separate from the foreground notification.
+        runCatching {
+            val note = NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_retunl_vpn)
+                .setContentTitle("ReTunl · Соединение прервано")
+                .setContentText(reason)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
+                .setContentIntent(openApp())
+                .setAutoCancel(true)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(INTERRUPTION_NOTE, note)
+        }
     }
 
     /** After the service is gone the queue refuses work: nothing is left to stop then. */
@@ -242,6 +268,10 @@ class RetunlVpnService : VpnService() {
         tun = null
     }
 
+    private fun openApp() = packageManager.getLaunchIntentForPackage(packageName)?.let {
+        PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
     private fun notification(connected: Boolean): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
@@ -252,9 +282,7 @@ class RetunlVpnService : VpnService() {
                 }
             )
         }
-        val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        }
+        val open = openApp()
         val stop = PendingIntent.getService(
             this, 1, Intent(this, RetunlVpnService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

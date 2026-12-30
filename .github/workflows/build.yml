@@ -23,6 +23,7 @@ on:
     paths:
       - .github/workflows/build.yml
       - tools/build-libbox.sh
+      - tools/libbox-tcp-http.patch
       - tools/prepare-libbox.sh
       - crates/app/gen/android/gradle/wrapper/gradle-wrapper.properties
 
@@ -183,12 +184,12 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       # libbox (sing-box-lx with the Clash API) takes long to build: it is kept
-      # between runs and built again only when tools/build-libbox.sh changes
+      # between runs and built again when its build script or patch changes
       - uses: actions/cache/restore@v4
         id: libbox
         with:
           path: .tools/libbox-*-retunl.aar
-          key: libbox-arm-${{ hashFiles('tools/build-libbox.sh') }}
+          key: libbox-arm-${{ hashFiles('tools/build-libbox.sh', 'tools/libbox-tcp-http.patch') }}
       - uses: actions/setup-go@v5
         if: steps.libbox.outputs.cache-hit != 'true'
         with:

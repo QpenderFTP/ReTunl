@@ -38,6 +38,14 @@ async fn server_rules(http: &reqwest::Client, id: &str, resp: &fetch::SubRespons
     retunl_core::autorouting::rules(id, payload, flag)
 }
 
+fn subscription_warning(warnings: &[String], skipped: usize) -> Option<String> {
+    let mut messages = warnings.to_vec();
+    if skipped > 0 {
+        messages.push(format!("Не удалось разобрать записей: {skipped}"));
+    }
+    (!messages.is_empty()).then(|| messages.join(" · "))
+}
+
 async fn load_subscription(http: &reqwest::Client, url: &str) -> R<(fetch::SubResponse, subscription::ImportResult)> {
     let resp = fetch::subscription(http, url, SUB_USER_AGENT).await?;
     let parsed = subscription::parse_text(&resp.body);
@@ -94,7 +102,7 @@ pub(super) async fn add(st: &Arc<AppState>, url: String, name: Option<String>) -
     let profiles = parsed.profiles;
 
     let warnings: Vec<_> = rules.as_ref().err().cloned().into_iter().collect();
-    let last_error = warnings.first().cloned();
+    let last_error = subscription_warning(&warnings, parsed.errors.len());
     let sid = id.clone();
     st.mutate(move |d| {
         d.subscriptions.push(Subscription {
@@ -137,6 +145,7 @@ async fn update(st: &Arc<AppState>, id: &str) -> R<ImportSummary> {
     let profiles = parsed.profiles;
     let rules = server_rules(&st.http, &sub.id, &resp, parsed.routing.as_deref()).await;
     let warnings: Vec<_> = rules.as_ref().err().cloned().into_iter().collect();
+    let last_error = subscription_warning(&warnings, parsed.errors.len());
     let active_before = st.snapshot().settings.active_profile;
     st.mutate(|d| {
         if !d.subscriptions.iter().any(|s| s.id == sub.id) { return Err("Подписка удалена".into()); }
@@ -145,7 +154,7 @@ async fn update(st: &Arc<AppState>, id: &str) -> R<ImportSummary> {
         if let Some(s) = d.subscriptions.iter_mut().find(|s| s.id == sub.id) {
             s.url = url;
             s.updated_at = Some(now_unix());
-            s.last_error = warnings.first().cloned();
+            s.last_error = last_error;
             if resp.info.is_some() {
                 s.info = resp.info;
             }
@@ -160,7 +169,7 @@ async fn update(st: &Arc<AppState>, id: &str) -> R<ImportSummary> {
 
 pub async fn update_for(st: &Arc<AppState>, id: &str) -> R<()> {
     let result = update(st, id).await?;
-    if let Some(warning) = result.warnings.first() { return Err(warning.clone()); }
+    if let Some(warning) = subscription_warning(&result.warnings, result.errors.len()) { return Err(warning); }
     Ok(())
 }
 
@@ -216,6 +225,13 @@ pub fn delete_subscription(st: St<'_>, id: String) -> R<()> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn partial_import_warns_and_clean_refresh_clears_it() {
+        assert!(subscription_warning(&[], 1).unwrap().contains('1'));
+        assert!(subscription_warning(&["Ошибка правил".into()], 2).unwrap().contains("Ошибка правил"));
+        assert!(subscription_warning(&[], 0).is_none());
+    }
 
     #[tokio::test]
     async fn html_over_http_also_checks_https() {

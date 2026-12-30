@@ -81,6 +81,10 @@ impl Profile {
         self.outbound.get("type").and_then(Value::as_str).unwrap_or("?")
     }
 
+    pub fn tcp_http_header(&self) -> bool {
+        self.protocol() == "vless" && self.outbound["transport"]["tcp_header"] == true
+    }
+
     pub fn uses_xray(&self) -> bool {
         self.uses_xray_on(crate::util::Os::CURRENT)
     }
@@ -123,7 +127,11 @@ impl Profile {
             .pointer("/tls/reality/enabled")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let transport = self.outbound.pointer("/transport/type").and_then(Value::as_str);
+        let transport = if self.tcp_http_header() {
+            Some("TCP + HTTP")
+        } else {
+            self.outbound.pointer("/transport/type").and_then(Value::as_str)
+        };
         match (reality, transport) {
             (true, Some(tr)) => format!("{base} · Reality · {tr}"),
             (true, None) => format!("{base} · Reality"),

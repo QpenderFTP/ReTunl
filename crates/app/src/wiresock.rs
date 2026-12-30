@@ -402,7 +402,8 @@ impl Tunnel {
     /// Why WireSock or the helper is gone, if one of them is.
     pub fn exited(&mut self) -> Option<String> {
         if let Some(code) = self.client.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
-            let why = last_words(&self.out).map(|l| format!(": {l}")).unwrap_or_default();
+            let why = last_words(&self.out).as_deref().and_then(crate::engine::network_reason)
+                .map(|reason| format!(". {reason}")).unwrap_or_else(|| ". Подробности в журнале.".into());
             return Some(format!("WireSock завершился ({code}){why}"));
         }
         if let Some(code) = self.helper.as_mut().and_then(|c| c.try_wait().ok().flatten()) {

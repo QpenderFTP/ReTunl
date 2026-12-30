@@ -14,7 +14,7 @@ ABIS=${LIBBOX_ABIS:-arm64-v8a armeabi-v7a x86_64}
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="$root/crates/vpn-android/android"
-aar="${LIBBOX_AAR:-$root/.tools/libbox-$VERSION-retunl.aar}"
+aar="${LIBBOX_AAR:-$root/.tools/libbox-$VERSION-tcp-http-retunl.aar}"
 stamp="$dest/libs/.version"
 want="$VERSION $ABIS $(stat -c %s "$aar" 2>/dev/null || echo 0)"
 if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then

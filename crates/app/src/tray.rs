@@ -64,6 +64,10 @@ pub fn update(app: &AppHandle, status: &Status) {
         },
         Phase::Starting => "ReTunl — подключаюсь…".into(),
         Phase::Stopping => "ReTunl — отключаюсь…".into(),
+        Phase::Failed if status.interrupted => {
+            let reason = status.error.as_deref().unwrap_or("Причина неизвестна");
+            format!("ReTunl — соединение прервано. {reason}").chars().take(120).collect()
+        }
         Phase::Failed => "ReTunl — ошибка подключения".into(),
         Phase::Stopped => "ReTunl — отключено".into(),
     };

@@ -1,6 +1,8 @@
 package app.retunl.vpn
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
@@ -49,6 +51,25 @@ internal object VpnState {
             o.optString("profile"),
         )
     }.getOrNull()
+
+    /** Ignore exits of the UI or an earlier tunnel. Some devices keep no history. */
+    fun processExitReason(ctx: Context, since: Long): String {
+        val unknown = "Процесс VPN-службы завершился. Android не сообщил причину."
+        if (Build.VERSION.SDK_INT < 30) return unknown
+        val exit = runCatching {
+            ctx.getSystemService(ActivityManager::class.java)
+                .getHistoricalProcessExitReasons(ctx.packageName, 0, 10)
+                .firstOrNull { it.processName == ctx.packageName + ":vpn" && it.timestamp >= since }
+        }.getOrNull() ?: return unknown
+        return when (exit.reason) {
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "Android остановил VPN-службу из-за нехватки памяти."
+            ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> "Произошёл сбой VPN-службы."
+            ApplicationExitInfo.REASON_ANR -> "VPN-служба перестала отвечать."
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Android остановил VPN-службу из-за высокого расхода ресурсов."
+            ApplicationExitInfo.REASON_USER_REQUESTED -> "Android остановил VPN-службу по запросу пользователя."
+            else -> unknown
+        }
+    }
 
     /** Is the VPN service's process running at all? */
     fun processAlive(ctx: Context): Boolean {

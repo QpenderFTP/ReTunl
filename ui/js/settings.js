@@ -308,7 +308,7 @@ export const settingsPage = {
         '«Авто» берёт sing-box-lx, только когда без него не обойтись или в серверах AmneziaWG есть параметры, которые официальное ядро пропустит.',
         corePref),
       setRow('Списки сайтов и адресов', 'Обновляются сами раз в три дня. Кнопка скачивает их заново прямо сейчас.', rsBtn),
-      setRow('Контрольный URL подключения', 'Для диагностики укажите HTTPS-адрес без логина и пароля.', text('set-test', set.test_url, (x) => x && patch({ test_url: x }), { spellcheck: false, class: 'mono' }), 'set-test'),
+      setRow('Контрольный URL подключения', 'После серии ошибок ReTunl проверит этот адрес через выбранный сервер. Укажите HTTPS-адрес без логина и пароля.', text('set-test', set.test_url, (x) => x && patch({ test_url: x }), { spellcheck: false, class: 'mono' }), 'set-test'),
       setRow('Подробность журнала', null, level, 'set-log'),
     ].filter(Boolean)));
 

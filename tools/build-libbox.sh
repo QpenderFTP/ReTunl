@@ -16,7 +16,7 @@ set -euo pipefail
 VERSION=1.14.4-lx.32
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=${LIBBOX_SRC:-$ROOT/.tools/sing-box-lx-src}
-OUT=${1:-$ROOT/.tools/libbox-$VERSION-retunl.aar}
+OUT=${1:-$ROOT/.tools/libbox-$VERSION-tcp-http-retunl.aar}
 # arm64 and armv7 phones, x86_64 emulators
 TARGETS=${LIBBOX_TARGETS:-android/arm64,android/arm,android/amd64}
 
@@ -33,6 +33,16 @@ fi
 cd "$SRC"
 # uTLS and friends are git submodules
 git submodule update --init --depth 1
+
+# Xray TCP HTTP headers must stay HTTP/1.1 even inside REALITY.
+patch_file="$ROOT/tools/libbox-tcp-http.patch"
+if git apply --check --ignore-space-change "$patch_file" 2>/dev/null; then
+  git apply --ignore-space-change "$patch_file"
+  trap 'git apply --reverse --ignore-space-change "$patch_file"' EXIT
+elif ! git apply --reverse --check --ignore-space-change "$patch_file"; then
+  echo "Cannot apply ReTunl TCP HTTP patch to $SRC" >&2
+  exit 1
+fi
 
 # gomobile and gobind at the version sing-box-lx pins in go.mod
 go install github.com/sagernet/gomobile/cmd/gomobile github.com/sagernet/gomobile/cmd/gobind

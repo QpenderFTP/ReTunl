@@ -30,7 +30,9 @@ export const emit = (what) => subs.forEach((fn) => {
 });
 
 export async function refresh() {
+  const before = store.view?.status;
   const v = await invoke('get_state');
+  if (store.view && store.view.status !== before) v.status = store.view.status;
   if (v.warning) store.startupWarning = v.warning;
   store.view = v;
   if (v.blocks) store.blocks = v.blocks;
@@ -87,7 +89,7 @@ export function protoParts(p) {
   const base = o.type === 'wireguard' && coreNeed(p) ? 'AmneziaWG' : PROTO[o.type] || o.type || '?';
   const extra = [];
   if (o.tls && o.tls.reality && o.tls.reality.enabled) extra.push('Reality');
-  if (o.transport && o.transport.type) extra.push(TRANSPORT[o.transport.type] || o.transport.type);
+  if (o.transport && o.transport.type) extra.push(o.transport.tcp_header ? 'TCP + HTTP' : TRANSPORT[o.transport.type] || o.transport.type);
   if (o.type === 'shadowsocks' && o.method) extra.push(o.method);
   if (o.server_ports && o.server_ports.length) extra.push('смена портов');
   return { base, extra: extra.join(' ') };
@@ -371,7 +373,7 @@ export function reportImport(sum) {
   });
 }
 
-function importErrors(errors) {
+export function importErrors(errors) {
   dialog({
     title: 'Что не удалось добавить',
     body: h('ul.err-list', errors.map((e) => h('li',

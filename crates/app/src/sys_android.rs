@@ -56,7 +56,12 @@ impl Proc {
         }
         let st = vpn::status(&self.id).map_err(io::Error::other)?;
         if st.ended() {
-            let e = Exit { error: st.error.filter(|_| st.state == "failed") };
+            let error = match st.state.as_str() {
+                "failed" | "interrupted" => Some(st.error.unwrap_or_else(|| "VPN-служба Android завершилась.".into())),
+                "none" if self.id == MAIN => Some("Android потерял сведения о работающей VPN-службе.".into()),
+                _ => None,
+            };
+            let e = Exit { error };
             self.done = Some(e.clone());
             return Ok(Some(e));
         }
@@ -121,11 +126,6 @@ pub fn start_test(cfg: &Path) -> Result<Proc, String> {
     let id = format!("test-{}", uuid::Uuid::new_v4().simple());
     vpn::start(&id, &config, false)?;
     Ok(Proc::new(id))
-}
-
-/// Is the main connection still up (the window was closed, the VPN was not)?
-pub fn main_running() -> bool {
-    vpn::status(MAIN).is_ok_and(|s| s.state == "running")
 }
 
 pub fn check_config(cfg: &Path) -> Result<(), String> {

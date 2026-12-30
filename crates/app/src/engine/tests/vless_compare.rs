@@ -20,6 +20,8 @@ fn real_core_accepts_the_imported_transports() {
     let mut outs = Vec::new();
     for (i, params) in [
         format!("{security}&type=tcp&flow=xtls-rprx-vision"),
+        format!("{security}&type=tcp&headerType=http&host=&path=%2F"),
+        format!("{security}&type=raw&headerType=http&host=a.example,b.example&path=%2Fnews"),
         format!("{security}&type=xhttp&path=/data&mode=auto"),
         "security=tls&type=ws&host=example.org&path=%2Fdata&ed=2048".into(),
         "security=tls&type=grpc&serviceName=svc".into(),

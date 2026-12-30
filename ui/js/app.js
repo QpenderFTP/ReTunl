@@ -1,7 +1,7 @@
 // Entry point: navigation (a rail; on phones a tab bar), page switching, events and polling.
 
 import {
-  h, setText, icon, logo, invoke, listen, fmtClock, now, closeMenu, menuOpen, dialog,
+  h, setText, icon, logo, invoke, listen, fmtClock, now, closeMenu, menuOpen, dialog, toast,
 } from './lib.js';
 import {
   store, on, emit, refresh, ST, D, activeProfile, toggleConnection, adminDialog, isOn, isAndroid,
@@ -124,7 +124,7 @@ function updateRailStatus() {
   el.replaceChildren(
     h('div.rs-line',
       h('span.state-dot', { 'aria-hidden': 'true' }),
-      h('span.rs-label', PHASE_LABEL[ph] || ph),
+      h('span.rs-label', st.interrupted ? 'Связь прервана' : PHASE_LABEL[ph] || ph),
       ph === 'running' && st.since ? h('span.rs-time.uptime', fmtClock(now() - st.since)) : null),
     h('div.rs-server', { title: server }, server),
     h('button.btn.small.rs-btn' + (isOn(ph) ? '' : '.primary'), {
@@ -170,9 +170,31 @@ function navigate(id, rerender) {
 
 // ---------- events ----------
 
+// A poll, a native event and a refresh on resume may all report the same exit.
+let closeInterruption, closeRouteWarning;
+function showInterruption() {
+  const st = ST();
+  if (st.phase !== 'running') {
+    closeRouteWarning?.();
+    closeRouteWarning = null;
+  }
+  if (!st.interrupted) {
+    closeInterruption?.();
+    closeInterruption = null;
+  } else if (!document.hidden && !closeInterruption) {
+    closeInterruption = toast('Соединение прервано', {
+      kind: 'error', detail: st.error, timeout: 14000,
+      action: { label: 'Журнал', run: () => navigate('logs') },
+    });
+  }
+}
+
 on((what) => {
   const p = page();
-  if (what === 'data' || what === 'status') syncTicks();
+  if (what === 'data' || what === 'status') {
+    syncTicks();
+    if (store.view) showInterruption();
+  }
   if (document.hidden) return;
   if (what === 'data') {
     updateCounts();
@@ -269,8 +291,21 @@ async function init() {
     if (!e.target.closest('input, textarea, .selectable')) e.preventDefault();
   });
   document.addEventListener('keydown', keyboard);
+  let earlyStatus;
+  await listen('status', (st) => {
+    if (!store.view) { earlyStatus = st; return; }
+    store.view.status = st;
+    if (st.phase !== 'running') {
+      suspend();
+      store.traffic = null;
+      store.conns = null;
+    }
+    emit('status');
+    if (st.phase === 'running') poll();
+  });
   try {
     await refresh();
+    if (earlyStatus) { store.view.status = earlyStatus; emit('status'); }
   } catch (e) {
     document.getElementById('main').replaceChildren(h('p.form-error', 'Не удалось загрузить данные: ' + e));
     invoke('app_ready');
@@ -292,16 +327,15 @@ async function init() {
   try { saved = localStorage.getItem('page') || 'overview'; } catch { /* storage off */ }
   if (!D().profiles.length) saved = 'overview';
   navigate(saved, true);
+  showInterruption();
 
-  listen('status', (st) => {
-    store.view.status = st;
-    if (st.phase !== 'running') {
-      suspend();
-      store.traffic = null;
-      store.conns = null;
-    }
-    emit('status');
-    if (st.phase === 'running') poll();
+  listen('route-warning', (reason) => {
+    if (ST().phase !== 'running') return;
+    closeRouteWarning?.();
+    closeRouteWarning = toast('Проверка связи через VPN не прошла', {
+      kind: 'error', detail: reason, timeout: 14000,
+      action: { label: 'Диагностика', run: () => navigate('diagnostics') },
+    });
   });
   listen('compact-mode', on => compactMode(on));
   listen('need-admin', () => adminDialog());

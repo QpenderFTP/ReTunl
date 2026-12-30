@@ -79,6 +79,9 @@ pub fn set_xray(st: St<'_>, id: String, enabled: bool) -> R<()> {
         if p.protocol() != "vless" {
             return Err("Выбор ядра доступен для VLESS.".into());
         }
+        if !enabled && p.tcp_http_header() {
+            return Err("Для VLESS с заголовком TCP HTTP на Windows требуется Xray-core.".into());
+        }
         if enabled {
             retunl_core::xray::vless(&p.outbound)?;
         }

@@ -83,14 +83,15 @@ async fn import_any(st: &Arc<AppState>, text: &str) -> R<ImportSummary> {
     if res.profiles.is_empty() && !res.urls.is_empty() {
         let mut sum = ImportSummary::default();
         for url in res.urls.clone() {
-            match subscriptions::add(st, url.clone(), None).await {
+            match subscriptions::add(st, url, None).await {
                 Ok(s) => {
                     sum.added.extend(s.added);
                     sum.names.extend(s.names);
                     sum.subscriptions.extend(s.subscriptions);
                     sum.errors.extend(s.errors);
+                    sum.warnings.extend(s.warnings);
                 }
-                Err(e) => sum.errors.push(ImportErr { what: url, error: e }),
+                Err(e) => sum.errors.push(ImportErr { what: "Адрес подписки".into(), error: e }),
             }
         }
         return Ok(sum);

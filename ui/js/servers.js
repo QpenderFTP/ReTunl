@@ -6,7 +6,7 @@ import {
 } from './lib.js';
 import {
   store, D, S, favorites, act, refresh, protoParts, addressOf, importText, importClipboard, importFile, copyText,
-  reportImport, needsLx, downloadCore, paintCoreBar, isAndroid, isWindows, viaWireSock, isCisco, scanQr,
+  reportImport, importErrors, needsLx, downloadCore, paintCoreBar, isAndroid, isWindows, viaWireSock, isCisco, scanQr,
 } from './store.js';
 import { countryFlag, nameBesideFlag } from './country.js';
 import { exportDialog } from './transfer.js';
@@ -107,7 +107,7 @@ function subHead(sub) {
         i.expire ? h('span' + (expired ? '.bad' : ''), (expired ? 'истекла ' : 'действует до ') + fmtDate(i.expire)) : null),
       i.total ? h('div.meter', { title: `Израсходовано ${Math.round((used / i.total) * 100)}%` },
         h('div.meter-bar', { style: { width: Math.min(100, (used / i.total) * 100) + '%' } })) : null,
-      sub.last_error && h('div.group-error', 'Последнее обновление не удалось: ' + sub.last_error)),
+      sub.last_error && h('div.group-error', 'При обновлении подписки: ' + sub.last_error)),
     h('div.group-actions',
       h('button.btn.small', { onclick: (e) => updateSub(e.currentTarget, sub) }, icon('refresh'), 'Обновить'),
       h('button.icon-btn', {
@@ -179,10 +179,11 @@ function row(p, pinned) {
 
 function vlessCoreDialog(p) {
   const core = store.view.core;
+  const requiresXray = !!p.outbound.transport?.tcp_header;
   const select = h('select.select#vless-core',
     h('option', { value: 'xray' }, 'Xray-core'),
-    h('option', { value: 'sing-box' }, 'sing-box'));
-  select.value = p.xray ? 'xray' : 'sing-box';
+    h('option', { value: 'sing-box', disabled: requiresXray }, 'sing-box'));
+  select.value = requiresXray || p.xray ? 'xray' : 'sing-box';
   const note = h('p.field-note');
   const err = formError();
   const save = h('button.btn.primary', { onclick: () => busy(save, async () => {
@@ -212,6 +213,7 @@ function vlessCoreDialog(p) {
     note.textContent = install
       ? `ReTunl скачает Xray-core ${core.xray_version} с GitHub и проверит SHA-256 архива.`
       : 'Выбранное ядро используется для подключения и проверки скорости.';
+    if (requiresXray) note.textContent = 'Для TCP с HTTP-заголовком нужен Xray-core. ' + note.textContent;
     save.textContent = install ? 'Скачать и применить' : 'Применить';
   }
   select.onchange = paint;
@@ -244,7 +246,14 @@ async function updateSub(btn, sub) {
     try {
       const sum = await invoke('update_subscription', { id: sub.id });
       await refresh();
-      toast(`Подписка «${sub.name}» обновлена`, { detail: sum.warnings?.join(' · ') || plural(sum.names.length, 'сервер', 'сервера', 'серверов') });
+      const skipped = sum.errors?.length || 0;
+      const notes = [plural(sum.names.length, 'сервер', 'сервера', 'серверов'), ...(sum.warnings || [])];
+      if (skipped) notes.push(`Не удалось разобрать записей: ${skipped}`);
+      toast(`Подписка «${sub.name}» обновлена`, {
+        detail: notes.join(' · '),
+        timeout: skipped || sum.warnings?.length ? 10000 : 5000,
+        action: skipped ? { label: 'Подробнее', run: () => importErrors(sum.errors) } : null,
+      });
     } catch (e) {
       errorToast(e);
       await refresh();

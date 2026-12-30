@@ -151,9 +151,23 @@ pub(crate) fn transport_from(p: &LinkParts) -> Result<Option<Value>, LinkError> 
         .filter(|h| !h.is_empty());
     match ty.as_str() {
         "tcp" | "raw" => match p.q(&["headertype"]).as_deref() {
-            None | Some("none") => Ok(None),
+            None => Ok(None),
+            Some(h) if h.eq_ignore_ascii_case("none") => Ok(None),
+            Some(h) if p.scheme == "vless" && h.eq_ignore_ascii_case("http") => {
+                // A single HTTP/1.1 header on the TCP stream, not HTTP/2 or XHTTP.
+                let path = path.unwrap_or_else(|| "/".into());
+                let hosts = host.as_deref().map(split_list).unwrap_or_default();
+                if path.chars().any(char::is_control) || hosts.iter().any(|h| h.chars().any(char::is_control)) {
+                    return Err(LinkError::Invalid("Недопустимый символ в заголовке TCP HTTP".into()));
+                }
+                let mut t = json!({"type": "http", "tcp_header": true, "path": path});
+                if !hosts.is_empty() {
+                    t["host"] = json!(hosts);
+                }
+                Ok(Some(t))
+            }
             Some(other) => Err(LinkError::Unsupported(format!(
-                "TCP с маскировкой заголовков ({other}) есть только в Xray"
+                "тип заголовка TCP ({other})"
             ))),
         },
         "ws" | "websocket" => {

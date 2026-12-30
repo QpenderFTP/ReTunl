@@ -37,7 +37,7 @@ export const overview = {
       }, profileOptions());
       select.value = S().active_profile || '';
       add(root, [h('button.btn.small', { onclick: () => compactMode(false) }, icon('monitor'), 'Полное окно'),
-        head(st), select, readouts(st), st.error && banner('error', 'Ошибка подключения', st.error)]);
+        head(st), select, readouts(st), st.error && banner('error', st.interrupted ? 'Причина обрыва' : 'Ошибка подключения', st.error)]);
     } else {
       const render = { fork: forkPanel, traffic: readouts, speed: speedCard, blocks: blocksCard };
       const panels = layout().map(b => b.visible && render[b.key](st));
@@ -94,14 +94,16 @@ function head(st) {
     sub = st.profile ? `${how}, сервер «${st.profile}»` : how;
     sub += st.core === 'extended' ? ', ядро sing-box-lx.' : '.';
   } else {
-    sub = ph.sub(st);
+    sub = st.interrupted
+      ? (st.profile ? `Связь с сервером «${st.profile}» прервана.` : 'VPN отключился во время работы.')
+      : ph.sub(st);
   }
   const label = { running: 'Отключить', starting: 'Отменить', stopping: 'Отключаюсь…' }[st.phase] || 'Подключить';
   return h('section.ov-head.ph-' + st.phase,
     h('div.ov-state',
       h('div.ov-title-line',
         h('span.state-dot', { 'aria-hidden': 'true' }),
-        h('h1.state-title', ph.title),
+        h('h1.state-title', st.interrupted ? 'Соединение прервано' : ph.title),
         st.phase === 'running' && st.since ? h('span.state-time.uptime', { title: 'Время подключения' }, fmtClock(now() - st.since)) : null),
       h('p.state-sub', sub)),
     h('button.btn.big' + (isOn(st.phase) ? '' : '.primary'), {
@@ -129,7 +131,7 @@ function banners(st) {
     out.push(b);
   }
   const ap = activeProfile();
-  const lxFailed = st.phase === 'failed' && st.error && st.error.includes('sing-box-lx');
+  const lxFailed = st.phase === 'failed' && !st.interrupted && st.error && st.error.includes('sing-box-lx');
   if (!hasLx() && (lxFailed || (ap && needsLx(ap) && st.phase !== 'failed'))) {
     const bar = h('div.progress', { hidden: true }, h('div.progress-bar'));
     refs.lxBar = bar;
@@ -142,7 +144,7 @@ function banners(st) {
     queueMicrotask(() => paintCoreBar(bar, 'extended'));
   }
   if (st.phase === 'failed' && st.error && !(lxFailed && !hasLx())) {
-    out.push(banner('error', 'Не удалось подключиться', st.error, [
+    out.push(banner('error', st.interrupted ? 'Причина обрыва' : 'Не удалось подключиться', st.error, [
       h('button.btn.small', { onclick: () => store.navigate('logs') }, 'Открыть журнал'),
     ]));
   }

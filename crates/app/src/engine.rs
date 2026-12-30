@@ -30,6 +30,7 @@ pub const NEED_ADMIN: &str = "need_admin";
 pub const CISCO_LOGIN: &str = "cisco_login";
 #[cfg(target_os = "android")]
 mod tile;
+mod health;
 
 const LOG_CAPACITY: usize = 4000;
 /// The macOS core log file is emptied once it grows past this.
@@ -53,6 +54,9 @@ pub struct Status {
     /// Name of the selected server, if traffic goes through one.
     pub profile: Option<String>,
     pub error: Option<String>,
+    /// An established tunnel ended unexpectedly, distinct from a start failure.
+    #[serde(default)]
+    pub interrupted: bool,
     pub warnings: Vec<String>,
     /// What is happening while starting.
     pub step: Option<String>,
@@ -62,11 +66,15 @@ pub struct Status {
 
 impl Status {
     fn new(phase: Phase) -> Status {
-        Status { phase, since: None, mode: None, profile: None, error: None, warnings: Vec::new(), step: None, core: None }
+        Status { phase, since: None, mode: None, profile: None, error: None, interrupted: false, warnings: Vec::new(), step: None, core: None }
     }
 
     fn failed(error: String) -> Status {
         Status { error: Some(error), ..Status::new(Phase::Failed) }
+    }
+
+    fn interrupted(profile: Option<String>, reason: String) -> Status {
+        Status { interrupted: true, profile, ..Status::failed(reason) }
     }
 }
 
@@ -156,6 +164,7 @@ struct Inner {
     last_sample: Option<(Instant, u64, u64)>,
     /// Why the last connection ended, when the core said so itself.
     end_error: Option<String>,
+    log_from: u64,
     /// WireSock and its helper, when a server goes through them.
     wiresock: Option<wiresock::Tunnel>,
     xray: Option<xray::Running>,
@@ -201,6 +210,7 @@ impl Engine {
                 stopping: false,
                 last_sample: None,
                 end_error: None,
+                log_from: 1,
                 wiresock: None,
                 xray: None,
                 transport_error: None,
@@ -356,14 +366,24 @@ impl Engine {
         locked(&self.logs).0.clear();
     }
 
-    /// The most recent sing-box error, in plain words where we know it.
-    fn last_error(&self) -> Option<String> {
+    /// Ignore diagnostics from earlier launches without clearing the user's journal.
+    fn begin_core_log(&self) {
+        let from = locked(&self.logs).1;
+        self.lock().log_from = from;
+    }
+
+    fn core_error(&self, running: bool) -> Option<String> {
+        let from = self.lock().log_from;
         let g = locked(&self.logs);
-        g.0.iter()
-            .rev()
-            .take(60)
-            .find(|l| l.source == "core" && (l.level == "FATAL" || l.level == "ERROR"))
-            .map(|l| humanize(&l.text))
+        // During a session ERROR usually belongs to one failed request. Only a
+        // fatal core failure can explain why the whole tunnel went down.
+        let mut lines = g.0.iter().rev().take_while(|l| l.seq >= from)
+            .filter(|l| l.source == "core" && !l.text.trim().is_empty());
+        if let Some(line) = lines.clone().find(|l| l.level == "FATAL") {
+            return Some(if running { interruption_reason(&line.text) } else { humanize(&line.text) });
+        }
+        if running { return None; }
+        lines.find(|l| l.level == "ERROR").map(|l| humanize(&l.text))
     }
 
     // ---------- start / stop ----------
@@ -666,6 +686,7 @@ impl Engine {
         if let Some(job) = &self.job {
             job.assign(&child);
         }
+        self.begin_core_log();
         for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as _)]
             .into_iter()
             .flatten()
@@ -753,7 +774,7 @@ impl Engine {
 
     fn start_failure(&self) -> String {
         let told = self.lock().end_error.take();
-        told.or_else(|| self.last_error()).unwrap_or_else(|| "sing-box завершился при запуске.".into())
+        told.or_else(|| self.core_error(false)).unwrap_or_else(|| "sing-box завершился при запуске.".into())
     }
 
     /// Android keeps the VPN when the window goes; a new window takes over
@@ -763,7 +784,15 @@ impl Engine {
         // The UI can have survived a stop/start from Quick Settings. A fresh
         // controller secret distinguishes it even when the port is reused.
         let Ok(_operation) = self.op.try_lock() else { return };
-        if !sys::main_running() { return; }
+        let Ok(current) = tauri_plugin_retunl_vpn::status(sys::MAIN) else { return };
+        if current.state != "running" {
+            // A tile-started tunnel can end while the entire UI process is gone.
+            if current.state == "interrupted" && self.status().phase == Phase::Stopped && self.lock().session.is_none() {
+                let reason = current.error.unwrap_or_else(|| "VPN-служба Android завершилась.".into());
+                self.set_status(Status::interrupted(None, reason));
+            }
+            return;
+        }
         let file = paths.run_dir().join("session.json");
         let Some(saved) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Saved>(&b).ok()) else {
             // nothing to talk to: stop it rather than leave it unmanaged
@@ -782,6 +811,7 @@ impl Engine {
             mixed_port: 0,
             signatures: saved.signatures,
         });
+        self.begin_core_log();
         self.attach(sys::Proc::new(sys::MAIN), sys::Stop, session, Some(paths.run_dir().join("core.log")));
         self.set_status(saved.status);
         self.log_app("INFO", "VPN уже был включён — продолжаю это подключение");
@@ -818,7 +848,9 @@ impl Engine {
             let tunnel = (g.wiresock.take(), g.xray.take());
             let transport_error = g.transport_error.take();
             // Android: «Отключить» in the notification is a normal stop too
-            let stopping = (g.stopping || exit_clean(&code)) && transport_error.is_none();
+            let stopping = g.stopping || (exit_clean(&code) && transport_error.is_none());
+            let running = g.status.phase == Phase::Running;
+            let profile = g.status.profile.clone();
             drop(g);
             // stops WireSock and its helper
             drop(tunnel);
@@ -834,11 +866,15 @@ impl Engine {
             } else {
                 let msg = transport_error
                     .or_else(|| exit_error(&code))
-                    .or_else(|| self.last_error())
-                    .unwrap_or_else(|| format!("sing-box неожиданно завершился ({code})."));
-                self.log_app("ERROR", &format!("Соединение прервано: {msg}"));
+                    .or_else(|| self.core_error(running))
+                    .unwrap_or_else(|| format!("Ядро sing-box завершилось ({code}). Причину оно не сообщило."));
                 self.lock().end_error = Some(msg.clone());
-                self.set_status(Status::failed(msg));
+                if running {
+                    self.log_app("ERROR", &format!("Соединение прервано: {msg}"));
+                    self.set_status(Status::interrupted(profile, msg));
+                } else {
+                    self.set_status(Status::failed(msg));
+                }
             }
             return;
         }
@@ -1220,6 +1256,40 @@ fn exit_error(_: &std::process::ExitStatus) -> Option<String> {
 
 #[cfg(target_os = "android")]
 use sys::{clean_exit as exit_clean, exit_error};
+
+/// Keep addresses, URLs and credentials from raw core logs out of notifications.
+fn interruption_reason(line: &str) -> String {
+    network_reason(line).unwrap_or("Критическая ошибка ядра VPN. Подробности в журнале.").into()
+}
+
+pub(crate) fn network_reason(line: &str) -> Option<&'static str> {
+    let lower = line.to_ascii_lowercase();
+    let matches = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    let reason = if matches(&["out of memory", "cannot allocate memory"]) {
+        "Ядру VPN не хватило памяти."
+    } else if matches(&["network is unreachable", "network is down", "no route to host"]) {
+        "Сеть недоступна. Проверьте подключение к интернету."
+    } else if matches(&["no such host", "failed to lookup", "dns lookup"]) {
+        "DNS не смог определить адрес сервера."
+    } else if matches(&["certificate has expired", "certificate is expired"]) {
+        "Срок действия сертификата истёк. Проверьте дату и время на устройстве."
+    } else if matches(&["certificate", "tls handshake", "reality verification"]) {
+        "Не удалось проверить защищённое соединение с сервером."
+    } else if matches(&["authentication failed", "invalid credentials"]) {
+        "Сервер отклонил данные для входа."
+    } else if matches(&["connection refused", "actively refused"]) {
+        "Сервер отклонил подключение."
+    } else if matches(&["connection reset by peer", "forcibly closed by the remote host"]) {
+        "Удалённая сторона разорвала соединение."
+    } else if matches(&["timeout", "timed out", "deadline exceeded", "нет ответа"]) {
+        "Истекло время ожидания ответа."
+    } else if matches(&["wintun", "tun device", "tun interface"]) {
+        "Ошибка виртуального сетевого адаптера VPN."
+    } else {
+        return None;
+    };
+    Some(reason)
+}
 
 /// Plain-language versions of common sing-box errors.
 pub fn humanize(err: &str) -> String {
