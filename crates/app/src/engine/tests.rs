@@ -80,6 +80,14 @@ async fn connect_and_disconnect() {
     // Terminate only our isolated child without going through the stop command.
     engine.start(request()).await.expect("reconnect");
     engine.push_core_line("+0300 2026-11-06 12:01:35 ERROR unrelated request timeout");
+    // On macOS the child is a supervisor. Let it terminate and reap the
+    // real core, still without marking this as an Engine::stop request.
+    #[cfg(target_os = "macos")]
+    {
+        let g = engine.lock();
+        assert!(sys::request_stop(g.stop.as_ref().unwrap(), g.child.as_ref().unwrap().id()));
+    }
+    #[cfg(not(target_os = "macos"))]
     engine.lock().child.as_mut().unwrap().kill().unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     while engine.status().phase == Phase::Running && Instant::now() < until {
@@ -89,6 +97,7 @@ async fn connect_and_disconnect() {
     assert_eq!(status.phase, Phase::Failed);
     assert!(status.interrupted);
     assert!(status.error.unwrap().contains("sing-box"));
+    assert!(port_free(port), "core still owns the port after interruption");
     engine.start(request()).await.expect("recover");
     assert!(!engine.status().interrupted);
     engine.stop().await;
